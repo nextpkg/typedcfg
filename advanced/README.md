@@ -26,6 +26,24 @@ func main() {
 
 For multiple sources at startup, `NewBuilder[Config]().AddFile("config.yaml").AddEnv("APP_").MustBuild().Get()` provides the same panic-on-error behavior. Keep the manager and call `Close` (or cancel its Build context) when using `WithWatch`.
 
+## Builder methods
+
+| Method | Purpose |
+| --- | --- |
+| `AddFile(path)` | Add a local `.json`, `.yaml`, or `.yml` file in source priority order. |
+| `AddFS(fsys, path)` | Add a `.json`, `.yaml`, or `.yml` file from an `fs.FS` (such as `embed.FS`). |
+| `AddURL(url, opts...)` | Add an HTTP(S) GET source with optional parser, headers, timeout, size limit, or client. |
+| `AddEnv(prefix)` | Override fields from environment variables (`__` nests, keys align with struct tags including camelCase). |
+| `AddProvider(provider, parser)` | Add a custom `koanf.Provider` and optional `koanf.Parser`. |
+| `WithTag(tag)` | Select the struct tag name for decoding and default-file creation (default `json`). |
+| `WithStrict()` | Reject unknown configuration keys that do not match any field on `T`. |
+| `WithEnvExpansion(enabled)` | Expand `${NAME}` and `${NAME:-default}` (`$${NAME}` for literal `${NAME}`) in decoded strings and scalar default tags. |
+| `WithValidation(fn)` | Append a custom `func(*T) error` validator run before `validate` tags and `Validate()`. |
+| `WithOnChange(fn)` | Run a synchronous `func(old, current *T)` callback after `Reload` publishes a changed snapshot. |
+| `WithCreateIfMissing()` | Initialize missing `AddFile` paths from default tags at `Build` time. |
+| `WithWatch()` | Watch `AddFile` sources (including K8s `..data` swaps), poll `AddURL`, and subscribe to `WatchProvider` sources. |
+| `WithPollInterval(d)` | Set the remote refresh interval used with `WithWatch` (default 30s). |
+
 ## Sources and priority
 
 ```go

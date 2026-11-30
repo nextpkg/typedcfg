@@ -3,9 +3,15 @@
 ## Layout and behavior
 
 - Root module: standard-library-only production core, default JSON decoding,
-  snapshots, reloads, HTTP/file sources and defaults.
-- Optional modules: `advanced`, `validator`, `adapters/yaml`,
-  `adapters/filewatch`. Keep their dependencies out of core.
+  strict JSON, `${NAME}` / `${NAME:-default}` / `$${NAME}` env expansion,
+  composable `WithValidation`, `WithOnChange`, atomic snapshots (supporting
+  `time.Time` and `net/netip` value types), reloads, HTTP conditional GET
+  (`ETag` / `Last-Modified`), `LoadFS`, and defaults.
+- Optional modules: `advanced` (`AddFile`, `AddFS`, `AddURL`, `AddEnv`,
+  `AddProvider`, `WithStrict`, `WithEnvExpansion`, `WithValidation`,
+  `WithOnChange`, `WithWatch`), `validator`, `adapters/yaml`,
+  `adapters/filewatch` (supporting atomic renames and K8s `..data` swaps). Keep
+  their dependencies out of core.
 - YAML `Option()` stays permissive. `StrictOption()` rejects unknown struct
   fields and additional documents, preserving defaults, explicit zero/false
   values and free map keys. Rejected reloads retain the last valid snapshot.

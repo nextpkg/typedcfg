@@ -80,8 +80,20 @@ Keep configuration structs plain data, with locks and runtime caches elsewhere.
 
 For automatic updates, pass `WithWatch()` at load time. The default poll
 interval is one second for files and 30 seconds for URLs. Change it with
-`WithPollInterval` and consume watch errors from `cm.Errors()`. Close the
-manager on shutdown. See the [watch example](example/watch).
+`WithPollInterval`, consume watch errors from `cm.Errors()`, and react to
+effective snapshot changes with `WithOnChange`:
+
+```go
+cm := typedcfg.MustLoad[Config]("config.json",
+    typedcfg.WithWatch(),
+    typedcfg.WithOnChange(func(old, current *Config) {
+        fmt.Printf("port changed: %d -> %d\n", old.Port, current.Port)
+    }),
+)
+```
+
+Close the manager on shutdown. See the [watch](example/watch) and
+[environment expansion](example/env-demo) examples.
 
 ## Benchmarks
 
