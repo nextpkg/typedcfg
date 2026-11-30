@@ -93,8 +93,7 @@ func (p *Reader) Read(ctx context.Context) (data []byte, err error) {
 	response, err := p.client.Do(req)
 	if err != nil {
 		// net/http wraps errors with the full URL, which may contain signed query values.
-		var requestErr *url.Error
-		if errors.As(err, &requestErr) {
+		if requestErr, ok := errors.AsType[*url.Error](err); ok {
 			err = requestErr.Err
 		}
 		return nil, fmt.Errorf("fetch configuration: %w", err)

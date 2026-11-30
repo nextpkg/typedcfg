@@ -178,7 +178,7 @@ func isScalarDefaultKind(k reflect.Kind) bool {
 func parseScalarDefault(field reflect.Value, value string) error {
 	switch field.Kind() {
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		if field.Type() == reflect.TypeOf(time.Duration(0)) {
+		if field.Type() == reflect.TypeFor[time.Duration]() {
 			d, err := time.ParseDuration(value)
 			if err != nil {
 				return err
@@ -336,8 +336,7 @@ func (idx *tagKeyIndex) walk(t reflect.Type, lowerPrefix, canonPrefix, tagName s
 	visiting[t] = true
 	defer delete(visiting, t)
 
-	for i := range t.NumField() {
-		f := t.Field(i)
+	for f := range t.Fields() {
 		if !f.IsExported() && (!f.Anonymous || f.Type.Kind() != reflect.Struct) {
 			continue
 		}

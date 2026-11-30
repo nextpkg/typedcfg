@@ -140,9 +140,7 @@ func TestConcurrentReloadAndClose(t *testing.T) {
 	require.NoError(t, err)
 	var wg sync.WaitGroup
 	for range 8 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for range 20 {
 				require.Equal(t, 8080, cm.Get().Port)
 				err := cm.Reload()
@@ -151,7 +149,7 @@ func TestConcurrentReloadAndClose(t *testing.T) {
 				}
 			}
 			require.NoError(t, cm.Close())
-		}()
+		})
 	}
 	wg.Wait()
 }

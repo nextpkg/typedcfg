@@ -178,7 +178,7 @@ func isScalarKind(kind reflect.Kind) bool {
 func parseScalar(field reflect.Value, value string) error {
 	switch field.Kind() {
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		if field.Type() == reflect.TypeOf(time.Duration(0)) {
+		if field.Type() == reflect.TypeFor[time.Duration]() {
 			// Handle time.Duration
 			duration, err := time.ParseDuration(value)
 			if err != nil {

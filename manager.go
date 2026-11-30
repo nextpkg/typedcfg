@@ -78,9 +78,7 @@ func open[T any](ctx context.Context, source Source, o options) (*ConfigManager[
 		return nil, err
 	}
 	if o.watch {
-		cm.wg.Add(1)
-		go func() {
-			defer cm.wg.Done()
+		cm.wg.Go(func() {
 			defer close(cm.errors)
 			if stop != nil {
 				defer func() { cm.closeErr = stop() }()
@@ -101,7 +99,7 @@ func open[T any](ctx context.Context, source Source, o options) (*ConfigManager[
 					cm.report(err)
 				}
 			}
-		}()
+		})
 	}
 	return cm, nil
 }

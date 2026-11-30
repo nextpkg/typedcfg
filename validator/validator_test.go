@@ -214,7 +214,7 @@ func TestValidate_PointerToStruct(t *testing.T) {
 func TestValidate_NonStruct(t *testing.T) {
 	tests := []struct {
 		name  string
-		value interface{}
+		value any
 	}{
 		{"String", "test string"},
 		{"Integer", 42},
@@ -305,7 +305,7 @@ func TestValidate_InterfaceImplementation(t *testing.T) {
 
 	// Test that non-validator structs don't implement the interface
 	var nonValidator TestStruct
-	if _, ok := interface{}(nonValidator).(Validator); ok {
+	if _, ok := any(nonValidator).(Validator); ok {
 		t.Error("TestStruct should not implement Validator interface")
 	}
 }

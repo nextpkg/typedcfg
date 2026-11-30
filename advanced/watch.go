@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -21,8 +22,8 @@ type WatchProvider interface {
 
 func (cm *ConfigManager[T]) stopWatching() error {
 	var err error
-	for i := len(cm.stops) - 1; i >= 0; i-- {
-		err = errors.Join(err, cm.stops[i]())
+	for _, v := range slices.Backward(cm.stops) {
+		err = errors.Join(err, v())
 	}
 	if cm.watcher != nil {
 		err = errors.Join(err, cm.watcher.Close())
