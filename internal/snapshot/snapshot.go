@@ -3,6 +3,7 @@ package snapshot
 import (
 	"fmt"
 	"maps"
+	"net/netip"
 	"reflect"
 	"time"
 )
@@ -39,7 +40,16 @@ type copyVisit struct {
 	length int
 }
 
-var timeType = reflect.TypeFor[time.Time]()
+var (
+	timeType          = reflect.TypeFor[time.Time]()
+	netipAddrType     = reflect.TypeFor[netip.Addr]()
+	netipAddrPortType = reflect.TypeFor[netip.AddrPort]()
+	netipPrefixType   = reflect.TypeFor[netip.Prefix]()
+)
+
+func isImmutableStdType(t reflect.Type) bool {
+	return t == timeType || t == netipAddrType || t == netipAddrPortType || t == netipPrefixType
+}
 
 func scalar(kind reflect.Kind) bool {
 	return kind >= reflect.Bool && kind <= reflect.Complex128 || kind == reflect.String
@@ -47,8 +57,8 @@ func scalar(kind reflect.Kind) bool {
 
 func (c *copier) copyValue(v reflect.Value, transform func(string) (string, error)) (reflect.Value, error) {
 	t := v.Type()
-	if t == timeType {
-		// time.Time's shared Location is immutable through its public API.
+	if isImmutableStdType(t) {
+		// time.Time and netip.{Addr,AddrPort,Prefix} are immutable through their public APIs.
 		return v, nil
 	}
 	if t.PkgPath() == "sync" || t.PkgPath() == "sync/atomic" {
@@ -157,19 +167,8 @@ func (c *copier) copyValue(v reflect.Value, transform func(string) (string, erro
 		}
 	case reflect.Struct:
 		out.Set(v)
-		for i := range v.NumField() {
-			field := t.Field(i)
-			if !field.IsExported() {
-				if !immutableValue(v.Field(i)) {
-					return reflect.Value{}, fmt.Errorf("snapshot cannot isolate unexported field %s.%s", t, field.Name)
-				}
-				continue
-			}
-			value, err := c.copyValue(v.Field(i), transform)
-			if err != nil {
-				return reflect.Value{}, fmt.Errorf("%s.%s: %w", t, field.Name, err)
-			}
-			out.Field(i).Set(value)
+		if err := c.copyStructFields(out, v, transform); err != nil {
+			return reflect.Value{}, err
 		}
 	case reflect.String:
 		text, err := transform(v.String())
@@ -185,8 +184,33 @@ func (c *copier) copyValue(v reflect.Value, transform func(string) (string, erro
 	return out, nil
 }
 
+func (c *copier) copyStructFields(dst, src reflect.Value, transform func(string) (string, error)) error {
+	t := src.Type()
+	for i := range src.NumField() {
+		field := t.Field(i)
+		if !field.IsExported() {
+			if field.Anonymous && field.Type.Kind() == reflect.Struct {
+				if err := c.copyStructFields(dst.Field(i), src.Field(i), transform); err != nil {
+					return err
+				}
+				continue
+			}
+			if !immutableValue(src.Field(i)) {
+				return fmt.Errorf("snapshot cannot isolate unexported field %s.%s", t, field.Name)
+			}
+			continue
+		}
+		value, err := c.copyValue(src.Field(i), transform)
+		if err != nil {
+			return fmt.Errorf("%s.%s: %w", t, field.Name, err)
+		}
+		dst.Field(i).Set(value)
+	}
+	return nil
+}
+
 func immutableValue(v reflect.Value) bool {
-	if v.Type() == timeType {
+	if isImmutableStdType(v.Type()) {
 		return true
 	}
 	if v.Type().PkgPath() == "sync" || v.Type().PkgPath() == "sync/atomic" {

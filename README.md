@@ -37,24 +37,27 @@ func main() {
 ```
 
 Use `Load` to handle startup errors or `MustLoad` to panic on failure.
-An empty path loads defaults only. To create a missing file from the defaults,
-pass `WithCreateIfMissing()`. Existing files are preserved.
+An empty path loads defaults only (without invoking the codec decoder). To
+create a missing file from the defaults, pass `WithCreateIfMissing()`. Existing
+files are preserved; atomic file creation requires hard-link support on the
+target filesystem.
 
 ## Loader options
 
 | Core option | Use |
 | --- | --- |
-| `WithCreateIfMissing()` | Create a missing local file from defaults. |
+| `WithCreateIfMissing()` | Create a missing local file from defaults (requires filesystem hard-link support). |
 | `WithStrictJSON()` | Reject duplicate object keys and unknown struct fields. |
 | `WithCodec(decode, encode)` | Supply a decoder and an optional encoder for file creation. |
-| `WithEnvExpansion(enabled)` | Expand `${NAME}` in string values and in numeric and boolean default tags. Off by default. |
-| `WithValidation(fn)` | Run a validation function before the config’s `Validate()` method. |
-| `WithWatch()` | Enable periodic reloads. |
+| `WithEnvExpansion(enabled)` | Expand `${NAME}` and `${NAME:-default}` (`$${NAME}` for literal `${NAME}`) in string values and scalar default tags. Off by default. |
+| `WithValidation(fn)` | Append a validation function run before the config’s `Validate()` method (repeatable). |
+| `WithOnChange(fn)` | Run a synchronous callback with read-only `(old, current)` snapshots after a reload publishes a changed configuration. |
+| `WithWatch()` | Enable periodic reloads (unchanged poll ticks are skipped when env expansion is off). |
 | `WithPollInterval(d)` | Set the interval for enabled polling. |
 | `WithSubscription(subscribe)` | Reload on notifications with polling as a fallback. |
 | `WithHTTP(opts)` | Configure the client, headers, timeout and response size limit for HTTP sources. |
 
-The [advanced builder](advanced/README.md) also supports `WithTag`, `WithWatch`, `WithPollInterval` and `WithCreateIfMissing`.
+The [advanced builder](advanced/README.md) also supports `AddFS`, `WithTag`, `WithStrict`, `WithEnvExpansion`, `WithValidation`, `WithOnChange`, `WithWatch`, `WithPollInterval` and `WithCreateIfMissing`.
 
 ## Reload and read snapshots
 
@@ -125,19 +128,21 @@ fmt.Println(literal.Get().LogDir) // /srv/${APP_NAME}/logs
 ```
 
 If `APP_NAME` becomes empty or unset, `cm.Reload()` returns an error and
-`cm.Get().LogDir` still holds `/srv/orders/logs`. A malformed placeholder
-such as `${}` also fails the load.
+`cm.Get().LogDir` still holds `/srv/orders/logs`. Use `${APP_NAME:-default}` to
+supply a fallback when a variable is unset or empty, or `$${APP_NAME}` to emit
+a literal `${APP_NAME}`. A malformed placeholder such as `${}` fails the load.
 
 The same option works with YAML and TOML codecs. Expansion runs once before
-validation, including on defaults and nested string values. Map keys stay
-literal. Enable it for trusted configuration sources because the file selects
-which process environment variables to read.
+validation, including on defaults, embedded structs, and nested string values.
+Map keys stay literal. Enable it for trusted configuration sources because the
+file selects which process environment variables to read.
 
 Numeric and boolean default tags expand before parsing. For example, a
-`time.Duration` field with `default:"${TIMEOUT}"` gets two seconds when
-`TIMEOUT=2s`. The default must resolve to a valid value during loading, and
-an explicit value decoded from the configuration takes precedence. Use literal
-numeric and boolean tags for default-file creation.
+`time.Duration` field with `default:"${TIMEOUT:-2s}"` gets two seconds when
+`TIMEOUT` is unset, or `TIMEOUT`'s value when set. An explicit non-zero value
+(or any explicit value on a pointer field) decoded from the configuration takes
+precedence even if the placeholder variable is unset. Use literal numeric and
+boolean tags for default-file creation.
 
 ## Optional modules
 
@@ -168,9 +173,14 @@ For layered files, environment overrides or CLI flags, see the
 | Embedded or directory filesystem | Call `LoadFS[Config](ctx, fsys, "config/app.json")` with an `embed.FS` or `os.DirFS`. The path is relative to the filesystem root. |
 | Custom source | Pass a `func(context.Context) ([]byte, error)` to `LoadSource[Config]`. Use `WithCodec` for a custom format. |
 
-HTTP loads accept 2xx responses and allow same-origin redirects. The default
-timeout is 10 seconds and the body limit is 1 MiB. Use `WithHTTP` to configure
-these limits, request headers or the client.
+HTTP loads accept 2xx responses, honor `ETag`/`If-None-Match` and
+`Last-Modified`/`If-Modified-Since` (`304 Not Modified`), and allow same-origin
+redirects. The default timeout is 10 seconds and the body limit is 1 MiB. Use
+`WithHTTP` to configure these limits, request headers or the client.
+
+Snapshot isolation supports plain Go data, `time.Time`, and `net/netip` value
+types (`Addr`, `AddrPort`, `Prefix`). File watching via `adapters/filewatch`
+handles atomic renames and Kubernetes ConfigMap `..data` symlink swaps.
 
 Each reload reads the source again. Use `LoadContext` to bind a file or HTTP
 manager to a context. Custom sources should honor cancellation or bound I/O.

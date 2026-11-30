@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
@@ -32,11 +33,14 @@ func (cm *ConfigManager[T]) stopWatching() error {
 func (cm *ConfigManager[T]) prepareWatch() error {
 	cm.changes = make(chan error, 1)
 	cm.files = make(map[string]struct{})
+	cm.dataLinks = make(map[string]struct{})
 	dirs := make(map[string]struct{})
 	for _, src := range cm.sources {
 		if src.path != "" {
 			cm.files[src.path] = struct{}{}
-			dirs[filepath.Dir(src.path)] = struct{}{}
+			dir := filepath.Dir(src.path)
+			dirs[dir] = struct{}{}
+			cm.dataLinks[dir] = struct{}{}
 		}
 		if src.poll {
 			cm.pollRemote = true
@@ -119,7 +123,12 @@ func (cm *ConfigManager[T]) watchSources() {
 			if !ok {
 				return
 			}
-			if _, matches := cm.files[filepath.Clean(event.Name)]; !matches {
+			cleaned := filepath.Clean(event.Name)
+			_, matchFile := cm.files[cleaned]
+			base := filepath.Base(cleaned)
+			_, watchedDir := cm.dataLinks[filepath.Dir(cleaned)]
+			matchK8s := watchedDir && len(base) > 2 && strings.HasPrefix(base, "..")
+			if !matchFile && !matchK8s {
 				continue
 			}
 			if event.Op&(fsnotify.Write|fsnotify.Create|fsnotify.Rename|fsnotify.Remove) == 0 {

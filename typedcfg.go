@@ -29,12 +29,19 @@ type Source func(context.Context) ([]byte, error)
 // Subscribe registers change notifications and returns an idempotent cleanup function.
 // It must return promptly, clean up on registration failure and never mutate snapshots.
 type Subscribe func(notify func(error)) (stop func() error, err error)
+type changeHook struct {
+	want reflect.Type
+	fn   func(old, current any)
+}
+
 type Option func(*options)
 type options struct {
 	expandEnv     bool
+	defaultsOnly  bool
 	decode        Decoder
 	encode        Encoder
-	validate      func(any) error
+	validators    []func(any) error
+	onChange      []changeHook
 	subscribe     Subscribe
 	watch, create bool
 	interval      time.Duration
@@ -48,7 +55,7 @@ func WithWatch() Option { return func(o *options) { o.watch = true } }
 func WithPollInterval(d time.Duration) Option {
 	return func(o *options) {
 		if d <= 0 {
-			o.err = errors.New("poll interval must be positive")
+			o.err = errors.Join(o.err, errors.New("poll interval must be positive"))
 		} else {
 			o.interval = d
 		}
@@ -59,7 +66,7 @@ func WithPollInterval(d time.Duration) Option {
 func WithSubscription(s Subscribe) Option {
 	return func(o *options) {
 		if s == nil {
-			o.err = errors.New("subscription is nil")
+			o.err = errors.Join(o.err, errors.New("subscription is nil"))
 		} else {
 			o.subscribe = s
 			o.watch = true
@@ -72,7 +79,7 @@ func WithSubscription(s Subscribe) Option {
 func WithCodec(decode Decoder, encode Encoder) Option {
 	return func(o *options) {
 		if decode == nil {
-			o.err = errors.New("decoder is nil")
+			o.err = errors.Join(o.err, errors.New("decoder is nil"))
 		} else {
 			o.decode = decode
 			o.encode = encode
@@ -80,15 +87,35 @@ func WithCodec(decode Decoder, encode Encoder) Option {
 	}
 }
 
-// WithValidation adds validation before the configuration's own Validate method.
+// WithValidation appends a validation function run before the configuration's
+// own Validate method. Multiple WithValidation options run in registration order.
 // Use the optional validator adapter to enable validate tags.
 func WithValidation(fn func(any) error) Option {
 	return func(o *options) {
 		if fn == nil {
-			o.err = errors.New("validator is nil")
+			o.err = errors.Join(o.err, errors.New("validator is nil"))
 		} else {
-			o.validate = fn
+			o.validators = append(o.validators, fn)
 		}
+	}
+}
+
+// WithOnChange registers a callback invoked after Reload publishes a changed
+// configuration snapshot. Callbacks run synchronously in registration order with
+// read-only previous and current snapshots. They are not called on initial load
+// or failed reloads, and must not call Reload or Close on the same manager.
+func WithOnChange[T any](fn func(old, current *T)) Option {
+	return func(o *options) {
+		if fn == nil {
+			o.err = errors.Join(o.err, errors.New("onChange callback is nil"))
+			return
+		}
+		o.onChange = append(o.onChange, changeHook{
+			want: reflect.TypeFor[T](),
+			fn: func(old, current any) {
+				fn(old.(*T), current.(*T))
+			},
+		})
 	}
 }
 func WithCreateIfMissing() Option { return func(o *options) { o.create = true } }
@@ -121,8 +148,13 @@ func MustLoad[T any](path string, opts ...Option) *ConfigManager[T] {
 	}
 	return cm
 }
+func isHTTPURL(path string) bool {
+	return len(path) >= 7 && strings.EqualFold(path[:7], "http://") ||
+		len(path) >= 8 && strings.EqualFold(path[:8], "https://")
+}
+
 func LoadContext[T any](ctx context.Context, path string, opts ...Option) (*ConfigManager[T], error) {
-	remote := strings.HasPrefix(path, "http://") || strings.HasPrefix(path, "https://")
+	remote := isHTTPURL(path)
 	if remote {
 		opts = append([]Option{WithPollInterval(30 * time.Second)}, opts...)
 	}
@@ -154,7 +186,8 @@ func LoadContext[T any](ctx context.Context, path string, opts ...Option) (*Conf
 		if o.create || o.watch {
 			return nil, errors.New("creation and watching require a source")
 		}
-		source = func(context.Context) ([]byte, error) { return []byte("{}"), nil }
+		o.defaultsOnly = true
+		source = func(context.Context) ([]byte, error) { return nil, nil }
 	default:
 		abs, err := filepath.Abs(path)
 		if err != nil {

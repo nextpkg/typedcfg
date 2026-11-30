@@ -4,6 +4,7 @@ package filewatch
 import (
 	"errors"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -11,20 +12,25 @@ import (
 	"github.com/nextpkg/typedcfg"
 )
 
-// Option watches the parent directory of path, surviving atomic file replacement.
+// Option watches the parent directory of path, surviving atomic file replacement
+// and Kubernetes ConfigMap ..data symlink swaps.
 // Use the same path passed to typedcfg.Load. Bursts are debounced for 50ms;
 // typedcfg's periodic refresh remains enabled as a fallback.
 func Option(path string) typedcfg.Option {
 	return typedcfg.WithSubscription(func(notify func(error)) (func() error, error) {
+		if strings.TrimSpace(path) == "" {
+			return nil, errors.New("filewatch: path is required")
+		}
 		abs, err := filepath.Abs(path)
 		if err != nil {
 			return nil, err
 		}
+		dir := filepath.Dir(abs)
 		w, err := fsnotify.NewWatcher()
 		if err != nil {
 			return nil, err
 		}
-		if err = w.Add(filepath.Dir(abs)); err != nil {
+		if err = w.Add(dir); err != nil {
 			return nil, errors.Join(err, w.Close())
 		}
 		cancel := make(chan struct{})
@@ -43,7 +49,10 @@ func Option(path string) typedcfg.Option {
 					if !ok {
 						return
 					}
-					if filepath.Clean(event.Name) == abs && event.Op&(fsnotify.Write|fsnotify.Create|fsnotify.Remove|fsnotify.Rename) != 0 {
+					name := filepath.Clean(event.Name)
+					base := filepath.Base(name)
+					k8sSwap := filepath.Dir(name) == dir && len(base) > 2 && strings.HasPrefix(base, "..")
+					if (name == abs || k8sSwap) && event.Op&(fsnotify.Write|fsnotify.Create|fsnotify.Rename|fsnotify.Remove) != 0 {
 						timer.Reset(50 * time.Millisecond)
 						tick = timer.C
 					}

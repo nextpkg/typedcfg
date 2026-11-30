@@ -13,7 +13,7 @@ type Config struct {
 }
 ```
 
-Supported tags: strings, signed/unsigned integers, floats, booleans, `time.Duration`, comma-separated string slices, and pointers to these types. Nested value structs are traversed automatically. Unsupported field kinds do not receive a default. Numeric defaults must fit their field type. Application constraints are validated separately.
+Supported tags: strings, signed/unsigned integers, floats, booleans, `time.Duration`, comma-separated string slices, and pointers to these types. Nested value structs (including embedded unexported struct types whose promoted fields are exported) are traversed automatically. Cyclic self-referential struct pointer defaults return an error instead of recursing infinitely. Unsupported field kinds do not receive a default. Numeric defaults must fit their field type. Application constraints are validated separately.
 
 A nil pointer needs its own `default` tag to be allocated; for a struct pointer use `default:""` so nested defaults are visited. Non-nil pointers are preserved by this helper. Defaults are not recursively applied to collection elements or objects allocated later by the decoder. For straightforward predictable defaults, prefer nested value structs.
 

@@ -57,6 +57,9 @@ type ConfigError struct {
 
 // Error includes the category, source, message, and underlying cause.
 func (e *ConfigError) Error() string {
+	if e == nil {
+		return ""
+	}
 	var parts []string
 
 	if e.Type != ErrorTypeUnknown {
@@ -82,13 +85,19 @@ func (e *ConfigError) Error() string {
 
 // Unwrap returns the underlying cause.
 func (e *ConfigError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
 	return e.Cause
 }
 
 // Is matches another ConfigError by category.
 func (e *ConfigError) Is(target error) bool {
+	if e == nil {
+		return target == nil
+	}
 	if ce, ok := target.(*ConfigError); ok {
-		return e.Type == ce.Type
+		return ce != nil && e.Type == ce.Type
 	}
 	return false
 }

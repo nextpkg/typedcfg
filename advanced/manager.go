@@ -3,14 +3,15 @@ package advanced
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"github.com/nextpkg/typedcfg"
-
 	"github.com/fsnotify/fsnotify"
+	"github.com/go-viper/mapstructure/v2"
 	"github.com/knadh/koanf/v2"
+	"github.com/nextpkg/typedcfg"
 	"github.com/nextpkg/typedcfg/defaults"
 	"github.com/nextpkg/typedcfg/validator"
 )
@@ -22,6 +23,10 @@ var ErrClosed = typedcfg.ErrClosed
 type ConfigManager[T any] struct {
 	sources      []source
 	tag          string
+	strict       bool
+	expandEnv    bool
+	validators   []func(*T) error
+	onChange     []func(old, current *T)
 	cfg          atomic.Pointer[T]
 	mu           sync.Mutex
 	closed       bool
@@ -33,6 +38,7 @@ type ConfigManager[T any] struct {
 	pollInterval time.Duration
 	pollRemote   bool
 	files        map[string]struct{}
+	dataLinks    map[string]struct{}
 	wg           sync.WaitGroup
 	closeOnce    sync.Once
 	errorsOnce   sync.Once
@@ -94,11 +100,44 @@ func (cm *ConfigManager[T]) Reload() error {
 		}
 	}
 	var cfg T
-	if err := defaults.SetDefaults(&cfg); err != nil {
+	var pending []pendingDefault
+	var err error
+	if cm.expandEnv {
+		pending, err = applyDefaultsWithEnv(&cfg)
+	} else {
+		err = defaults.SetDefaults(&cfg)
+	}
+	if err != nil {
 		return NewParseError("defaults", "invalid default", err)
 	}
-	if err := k.UnmarshalWithConf("", &cfg, koanf.UnmarshalConf{Tag: cm.tag}); err != nil {
+	unmarshalConf := koanf.UnmarshalConf{Tag: cm.tag}
+	if cm.strict {
+		unmarshalConf.DecoderConfig = &mapstructure.DecoderConfig{
+			ErrorUnused:      true,
+			WeaklyTypedInput: true,
+			DecodeHook: mapstructure.ComposeDecodeHookFunc(
+				mapstructure.StringToTimeDurationHookFunc(),
+				mapstructure.TextUnmarshallerHookFunc(),
+			),
+		}
+	}
+	if err := k.UnmarshalWithConf("", &cfg, unmarshalConf); err != nil {
 		return NewParseError("decode", "failed to decode configuration", err)
+	}
+	for _, p := range pending {
+		if p.field.IsZero() {
+			return NewParseError("defaults", "invalid default", p.err)
+		}
+	}
+	if cm.expandEnv {
+		if err := expandStringsInPlace(reflect.ValueOf(&cfg)); err != nil {
+			return NewParseError("environment", "invalid configuration", err)
+		}
+	}
+	for _, fn := range cm.validators {
+		if err := fn(&cfg); err != nil {
+			return NewValidationError("validator", "invalid configuration", err)
+		}
 	}
 	if err := validator.Validate(&cfg); err != nil {
 		return NewValidationError("validator", "invalid configuration", err)
@@ -113,7 +152,13 @@ func (cm *ConfigManager[T]) Reload() error {
 	if err := cm.ctx.Err(); err != nil {
 		return err
 	}
+	prev := cm.cfg.Load()
 	cm.cfg.Store(snapshot)
+	if prev != nil && len(cm.onChange) > 0 && !reflect.DeepEqual(prev, snapshot) {
+		for _, fn := range cm.onChange {
+			fn(prev, snapshot)
+		}
+	}
 	return nil
 }
 
