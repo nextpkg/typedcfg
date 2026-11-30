@@ -165,7 +165,7 @@ Explicit Snapshot calls allocate and cost time proportional to the configuration
 
 ## Optional CLI adapter
 
-The optional `advanced/adapters/cliv3` package integrates urfave/cli. Inside a parsed `cli.Command.Action`, select flags explicitly:
+The optional `github.com/nextpkg/typedcfg/advanced/adapters/cliv3` Go module integrates `urfave/cli/v3` without pulling it into `advanced/go.mod`. Inside a parsed `cli.Command.Action`, select flags explicitly:
 
 ```go
 builder.AddProvider(cliv3.Provider(cmd, "server.port", "enabled"), nil)
@@ -175,7 +175,7 @@ Import `github.com/nextpkg/typedcfg/advanced/adapters/cliv3`. Selected flags ove
 
 ## Examples
 
-The [CLI example](example/cli/main.go) belongs to the advanced module.
+The [CLI example](example/cli/main.go) has its own `go.mod` demonstrating `advanced` with `advanced/adapters/cliv3`.
 The [basic](../example/basic/main.go) and
 [watching](../example/watch/main.go) examples use the core API in the root module;
 they are not advanced-module examples.

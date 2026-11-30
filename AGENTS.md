@@ -2,16 +2,19 @@
 
 ## Layout and behavior
 
-- Root module: standard-library-only production core, default JSON decoding,
-  strict JSON, `${NAME}` / `${NAME:-default}` / `$${NAME}` env expansion,
+- Root module: standard-library-only production core (`typedcfg`, excluding
+  `net/http` and `crypto/tls`), default JSON decoding, strict JSON via Go 1.27
+  `encoding/json/v2`, `${NAME}` / `${NAME:-default}` / `$${NAME}` env expansion,
   composable `WithValidation`, `WithOnChange`, atomic snapshots (supporting
-  `time.Time` and `net/netip` value types), reloads, HTTP conditional GET
-  (`ETag` / `Last-Modified`), `LoadFS`, and defaults.
+  `time.Time` and `net/netip` value types), reloads, `LoadFS`, and defaults.
+  Bounded HTTP(S) conditional GET (`ETag` / `Last-Modified`) lives in the
+  stdlib-only `httpcfg` subpackage inside the root module.
 - Optional modules: `advanced` (`AddFile`, `AddFS`, `AddURL`, `AddEnv`,
   `AddProvider`, `WithStrict`, `WithEnvExpansion`, `WithValidation`,
-  `WithOnChange`, `WithWatch`), `validator`, `adapters/yaml`,
-  `adapters/filewatch` (supporting atomic renames and K8s `..data` swaps). Keep
-  their dependencies out of core.
+  `WithOnChange`, `WithWatch`), `advanced/adapters/cliv3` (`urfave/cli/v3`),
+  `validator`, `adapters/yaml`, `adapters/filewatch` (supporting atomic renames
+  and K8s `..data` swaps). Keep their dependencies out of core (and keep
+  `urfave/cli/v3` out of `advanced`).
 - YAML `Option()` stays permissive. `StrictOption()` rejects unknown struct
   fields and additional documents, preserving defaults, explicit zero/false
   values and free map keys. Rejected reloads retain the last valid snapshot.
@@ -37,7 +40,7 @@ Deadcode includes tests and analyzes all modules together; reports and tool
 errors fail the target. Findings describe reachability in the current build
 configuration: inspect public API and platform usage before removing code.
 
-Makefile owns the five-module list. Public workspace targets create a private
+Makefile owns the six-module list. Public workspace targets create a private
 temporary directory, run the corresponding internal `_` target, and clean up
 on exit, including command failure. Use public targets so workspace setup is
 not bypassed. Keep build/check orchestration in Makefile; do not commit a

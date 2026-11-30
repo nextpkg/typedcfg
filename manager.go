@@ -231,7 +231,7 @@ func (cm *ConfigManager[T]) report(err error) {
 // Errors buffers one asynchronous error; additional errors may be dropped.
 func (cm *ConfigManager[T]) Errors() <-chan error { return cm.errors }
 
-// Close cancels in-flight HTTP reads, joins subscriptions and retains the last snapshot.
+// Close cancels in-flight source reads, joins subscriptions and retains the last snapshot.
 func (cm *ConfigManager[T]) Close() error {
 	if cm == nil {
 		return nil

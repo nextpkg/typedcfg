@@ -1,8 +1,8 @@
 # typedcfg
 
-Typed configuration snapshots for Go 1.27.4+: JSON, HTTP, defaults, custom validation,
+Typed configuration snapshots for Go 1.27.4+: JSON, defaults, custom validation,
 atomic reads and optional polling, with no third-party runtime dependencies in
-the core package.
+the core package (and without linking `net/http` or `crypto/tls` into local-only binaries).
 
 ## Load a JSON file
 
@@ -47,7 +47,7 @@ target filesystem.
 | Core option | Use |
 | --- | --- |
 | `WithCreateIfMissing()` | Create a missing local file from defaults (requires filesystem hard-link support). |
-| `WithStrictJSON()` | Reject duplicate object keys and unknown struct fields. |
+| `WithStrictJSON()` | Reject duplicate object keys, unknown struct fields, and trailing tokens (via Go 1.27 `encoding/json/v2`). |
 | `WithCodec(decode, encode)` | Supply a decoder and an optional encoder for file creation. |
 | `WithEnvExpansion(enabled)` | Expand `${NAME}` and `${NAME:-default}` (`$${NAME}` for literal `${NAME}`) in string values and scalar default tags. Off by default. |
 | `WithValidation(fn)` | Append a validation function run before the config’s `Validate()` method (repeatable). |
@@ -55,7 +55,6 @@ target filesystem.
 | `WithWatch()` | Enable periodic reloads (unchanged poll ticks are skipped when env expansion is off). |
 | `WithPollInterval(d)` | Set the interval for enabled polling. |
 | `WithSubscription(subscribe)` | Reload on notifications with polling as a fallback. |
-| `WithHTTP(opts)` | Configure the client, headers, timeout and response size limit for HTTP sources. |
 
 The [advanced builder](advanced/README.md) also supports `AddFS`, `WithTag`, `WithStrict`, `WithEnvExpansion`, `WithValidation`, `WithOnChange`, `WithWatch`, `WithPollInterval` and `WithCreateIfMissing`.
 
@@ -79,7 +78,7 @@ from `Get()` as read-only and call it again to read the latest version.
 Keep configuration structs plain data, with locks and runtime caches elsewhere.
 
 For automatic updates, pass `WithWatch()` at load time. The default poll
-interval is one second for files and 30 seconds for URLs. Change it with
+interval is one second for files (and 30 seconds for `httpcfg.Load`). Change it with
 `WithPollInterval`, consume watch errors from `cm.Errors()`, and react to
 effective snapshot changes with `WithOnChange`:
 
@@ -112,7 +111,8 @@ and false, override them. The core uses Go's `encoding/json` rules. For
 `time.Duration`, supply numeric nanoseconds or use a custom codec.
 See the [supported default tags](defaults/README.md).
 
-Pass `WithStrictJSON()` to reject duplicate keys and unknown struct fields.
+Pass `WithStrictJSON()` to reject duplicate keys, unknown struct fields, and
+trailing tokens via Go 1.27's `encoding/json/v2`.
 The loader calls the struct's `Validate() error` method, as in the example
 above. Use `WithValidation` for a separate validation function or the
 optional validator module for validation tags.
@@ -162,10 +162,12 @@ Install only capabilities used by the application.
 
 | Capability | Import / API |
 | --- | --- |
-| YAML | github.com/nextpkg/typedcfg/adapters/yaml — yaml.Option() / yaml.StrictOption(), yaml.v3 rules and yaml tags |
-| File events | github.com/nextpkg/typedcfg/adapters/filewatch — filewatch.Option(path), fsnotify |
-| Validation tags | github.com/nextpkg/typedcfg/validator — validator.Option(), go-playground tags |
-| Multiple sources, environment, CLI | [advanced](advanced/README.md) — advanced.NewBuilder[T]() |
+| HTTP(S) (stdlib-only subpackage) | `github.com/nextpkg/typedcfg/httpcfg` — `httpcfg.Load[T]` / `httpcfg.Source` |
+| YAML | `github.com/nextpkg/typedcfg/adapters/yaml` — `yaml.Option()` / `yaml.StrictOption()`, yaml.v3 rules and yaml tags |
+| File events | `github.com/nextpkg/typedcfg/adapters/filewatch` — `filewatch.Option(path)`, fsnotify |
+| Validation tags | `github.com/nextpkg/typedcfg/validator` — `validator.Option()`, go-playground tags |
+| Multiple sources, environment | [advanced](advanced/README.md) — `advanced.NewBuilder[T]()` |
+| CLI flags (`urfave/cli/v3`) | `github.com/nextpkg/typedcfg/advanced/adapters/cliv3` — `cliv3.Provider(cmd, names...)` |
 
 ```go
 cm := typedcfg.MustLoad[Config]("config.yaml",
@@ -181,18 +183,19 @@ For layered files, environment overrides or CLI flags, see the
 
 | Source | How to load it |
 | --- | --- |
-| HTTP(S) | Pass the URL to `Load[Config]`. Select a YAML codec explicitly for YAML responses. |
+| HTTP(S) | Use the stdlib-only `github.com/nextpkg/typedcfg/httpcfg` subpackage: call `httpcfg.Load[Config](ctx, url, httpcfg.Options{}, opts...)` or pass `httpcfg.Source(url, opts...)` to `LoadSource[Config]`. Select a YAML codec explicitly for YAML responses. |
 | Embedded or directory filesystem | Call `LoadFS[Config](ctx, fsys, "config/app.json")` with an `embed.FS` or `os.DirFS`. The path is relative to the filesystem root. |
 | Custom source | Pass a `func(context.Context) ([]byte, error)` to `LoadSource[Config]`. Use `WithCodec` for a custom format. |
 
-HTTP loads accept 2xx responses, honor `ETag`/`If-None-Match` and
+`httpcfg` loads accept 2xx responses, honor `ETag`/`If-None-Match` and
 `Last-Modified`/`If-Modified-Since` (`304 Not Modified`), and allow same-origin
 redirects. The default timeout is 10 seconds and the body limit is 1 MiB. Use
-`WithHTTP` to configure these limits, request headers or the client.
+`httpcfg.Options` to configure these limits, request headers or the client. Keeping
+HTTP in `httpcfg` avoids pulling `net/http` and `crypto/tls` into local-only binaries.
 
 Snapshot isolation supports plain Go data, `time.Time`, and `net/netip` value
 types (`Addr`, `AddrPort`, `Prefix`). File watching via `adapters/filewatch`
 handles atomic renames and Kubernetes ConfigMap `..data` symlink swaps.
 
-Each reload reads the source again. Use `LoadContext` to bind a file or HTTP
-manager to a context. Custom sources should honor cancellation or bound I/O.
+Each reload reads the source again. Use `LoadContext` (or `httpcfg.Load`) to bind
+a manager to a context. Custom sources should honor cancellation or bound I/O.

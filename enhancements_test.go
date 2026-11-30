@@ -4,10 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"net/netip"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -152,18 +149,6 @@ func TestEmptyPathDefaultsOnlySkipsCustomCodec(t *testing.T) {
 	require.Equal(t, 8080, cm.Get().Port)
 }
 
-func TestUppercaseHTTPURLScheme(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = fmt.Fprint(w, `{"port":9123}`)
-	}))
-	defer server.Close()
-	upper := "HTTP://" + strings.TrimPrefix(server.URL, "http://")
-	cm, err := Load[liveConfig](upper)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, cm.Close()) })
-	require.Equal(t, 9123, cm.Get().Port)
-}
-
 func TestWithOnChangeAndPollingDeduplication(t *testing.T) {
 	var raw atomic.Value
 	raw.Store(`{"port":8080}`)
@@ -215,45 +200,4 @@ func TestWithOnChangeAndPollingDeduplication(t *testing.T) {
 	require.ErrorContains(t, err, "onChange callback expects")
 	_, err = Load[liveConfig]("", WithOnChange[liveConfig](nil))
 	require.ErrorContains(t, err, "onChange callback is nil")
-}
-
-func TestHTTPConditionalGetNotModified(t *testing.T) {
-	var body atomic.Value
-	body.Store(`{"port":9000}`)
-	var etag atomic.Value
-	etag.Store(`"v1"`)
-	var notModifiedCount atomic.Int32
-	var okCount atomic.Int32
-
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		curTag := etag.Load().(string)
-		if r.Header.Get("If-None-Match") == curTag {
-			notModifiedCount.Add(1)
-			w.WriteHeader(http.StatusNotModified)
-			return
-		}
-		okCount.Add(1)
-		w.Header().Set("ETag", curTag)
-		_, _ = fmt.Fprint(w, body.Load().(string))
-	}))
-	defer server.Close()
-
-	cm, err := LoadContext[liveConfig](t.Context(), server.URL)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, cm.Close()) })
-	require.Equal(t, 9000, cm.Get().Port)
-	require.EqualValues(t, 1, okCount.Load())
-
-	// Reload while ETag matches receives 304 and preserves value.
-	require.NoError(t, cm.Reload())
-	require.Equal(t, 9000, cm.Get().Port)
-	require.EqualValues(t, 1, notModifiedCount.Load())
-	require.EqualValues(t, 1, okCount.Load())
-
-	// Update ETag and payload: next Reload gets 200 and updates snapshot.
-	etag.Store(`"v2"`)
-	body.Store(`{"port":9001}`)
-	require.NoError(t, cm.Reload())
-	require.Equal(t, 9001, cm.Get().Port)
-	require.EqualValues(t, 2, okCount.Load())
 }

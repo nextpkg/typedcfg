@@ -6,7 +6,7 @@ GOLANGCI_LINT := go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v
 DEADCODE := go run golang.org/x/tools/cmd/deadcode@v0.53.0
 LINT ?= 0
 
-MODULES := . advanced validator adapters/yaml adapters/filewatch
+MODULES := . advanced advanced/adapters/cliv3 validator adapters/yaml adapters/filewatch
 MODULE_PACKAGES := $(addsuffix /...,$(addprefix ./,$(MODULES)))
 
 WORKSPACE_TARGETS := imports imports-check test vet lint deadcode
@@ -68,8 +68,10 @@ ifeq ($(LINT),1)
 check: lint
 endif
 
-# Production core dependencies must remain standard-library-only.
+# Production core dependencies must remain standard-library-only,
+# and the root package must not transitively import net/http or crypto/tls.
 check-deps:
-	@modules="$$(go list -deps -f '{{if .Module}}{{.Module.Path}}{{end}}' github.com/nextpkg/typedcfg)" || exit $$?; \
+	@modules="$$(go list -deps -f '{{if .Module}}{{.Module.Path}}{{end}}' github.com/nextpkg/typedcfg github.com/nextpkg/typedcfg/httpcfg)" || exit $$?; \
 	modules="$$(printf '%s\n' "$$modules" | sort -u)" || exit $$?; \
-	test "$$modules" = github.com/nextpkg/typedcfg
+	test "$$modules" = github.com/nextpkg/typedcfg; \
+	! go list -deps github.com/nextpkg/typedcfg | grep -Eq '^(net/http|crypto/tls)$$'

@@ -26,6 +26,3 @@ func MustLoad[T any](paths ...string) *ConfigManager[T] {
 	}
 	return cm
 }
-
-// MustBuild is an alias for MustLoad for file-only configurations.
-func MustBuild[T any](paths ...string) *ConfigManager[T] { return MustLoad[T](paths...) }

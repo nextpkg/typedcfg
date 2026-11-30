@@ -1,5 +1,5 @@
 // Package typedcfg loads single-source configurations into atomic snapshots.
-// JSON, HTTP, polling, defaults and custom validation use only the standard library.
+// JSON, polling, defaults and custom validation use only the standard library.
 package typedcfg
 
 import (
@@ -11,12 +11,10 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"strings"
 	"time"
 
 	"github.com/nextpkg/typedcfg/defaults"
 	"github.com/nextpkg/typedcfg/internal/fileutil"
-	"github.com/nextpkg/typedcfg/internal/httpconfig"
 )
 
 // Decoder decodes into a pointer to the configuration, already populated with defaults.
@@ -45,11 +43,10 @@ type options struct {
 	subscribe     Subscribe
 	watch, create bool
 	interval      time.Duration
-	http          httpconfig.Options
 	err           error
 }
 
-// WithWatch enables periodic refresh (files: 1s, HTTP: 30s).
+// WithWatch enables periodic refresh (default 1s).
 // For filesystem events, use the optional filewatch adapter instead.
 func WithWatch() Option { return func(o *options) { o.watch = true } }
 func WithPollInterval(d time.Duration) Option {
@@ -120,11 +117,6 @@ func WithOnChange[T any](fn func(old, current *T)) Option {
 }
 func WithCreateIfMissing() Option { return func(o *options) { o.create = true } }
 
-// HTTPOptions controls bounded HTTP reads; headers and the client are copied at Load.
-type HTTPOptions = httpconfig.Options
-
-func WithHTTP(opts HTTPOptions) Option { return func(o *options) { o.http = opts } }
-
 func configure(opts []Option) (options, error) {
 	o := options{decode: json.Unmarshal, encode: json.Marshal, interval: time.Second}
 	for _, apply := range opts {
@@ -136,8 +128,9 @@ func configure(opts []Option) (options, error) {
 	return o, o.err
 }
 
-// Load reads one JSON file or HTTP(S) URL. An empty path loads only defaults.
+// Load reads one JSON file. An empty path loads only defaults.
 // Use LoadContext to bind refresh to an application context and Close to stop it.
+// For HTTP(S) sources, use the github.com/nextpkg/typedcfg/httpcfg subpackage.
 func Load[T any](path string, opts ...Option) (*ConfigManager[T], error) {
 	return LoadContext[T](context.Background(), path, opts...)
 }
@@ -148,16 +141,8 @@ func MustLoad[T any](path string, opts ...Option) *ConfigManager[T] {
 	}
 	return cm
 }
-func isHTTPURL(path string) bool {
-	return len(path) >= 7 && strings.EqualFold(path[:7], "http://") ||
-		len(path) >= 8 && strings.EqualFold(path[:8], "https://")
-}
 
 func LoadContext[T any](ctx context.Context, path string, opts ...Option) (*ConfigManager[T], error) {
-	remote := isHTTPURL(path)
-	if remote {
-		opts = append([]Option{WithPollInterval(30 * time.Second)}, opts...)
-	}
 	o, err := configure(opts)
 	if err != nil {
 		return nil, err
@@ -172,23 +157,13 @@ func LoadContext[T any](ctx context.Context, path string, opts ...Option) (*Conf
 		return nil, errors.New("configuration type must be a struct")
 	}
 	var source Source
-	switch {
-	case remote:
-		if o.create {
-			return nil, errors.New("default-file creation requires a local file")
-		}
-		reader, err := httpconfig.New(path, o.http)
-		if err != nil {
-			return nil, err
-		}
-		source = reader.Read
-	case path == "":
+	if path == "" {
 		if o.create || o.watch {
 			return nil, errors.New("creation and watching require a source")
 		}
 		o.defaultsOnly = true
 		source = func(context.Context) ([]byte, error) { return nil, nil }
-	default:
+	} else {
 		abs, err := filepath.Abs(path)
 		if err != nil {
 			return nil, err
