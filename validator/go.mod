@@ -2,9 +2,10 @@ module github.com/nextpkg/typedcfg/validator
 
 go 1.27.4
 
-require github.com/go-playground/validator/v10 v10.30.6
-
-require github.com/nextpkg/typedcfg v1.0.0
+require (
+	github.com/go-playground/validator/v10 v10.30.6
+	github.com/nextpkg/typedcfg v1.0.5
+)
 
 require (
 	github.com/gabriel-vasile/mimetype v1.4.16 // indirect

@@ -49,7 +49,7 @@ Keep optional integrations in their own Go modules. Use a `Source` for
 reading or decrypting bytes and a codec for decoding those bytes into the
 configuration. This lets different sources share the same format checks.
 
-Use published v1.0.0 tags for internal module requirements. The development
+Use published version tags (such as `v1.0.5` / `validator/v1.0.1`) for internal module requirements. The development
 workspace resolves local source; also validate affected adapters with GOWORK=off
 when changing module requirements. Keep the Go 1.27.4 minimum and core's
 standard-library-only runtime dependency boundary.

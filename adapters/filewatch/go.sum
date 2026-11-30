@@ -1,7 +1,7 @@
 github.com/fsnotify/fsnotify v1.10.1 h1:b0/UzAf9yR5rhf3RPm9gf3ehBPpf0oZKIjtpKrx59Ho=
 github.com/fsnotify/fsnotify v1.10.1/go.mod h1:TLheqan6HD6GBK6PrDWyDPBaEV8LspOxvPSjC+bVfgo=
-github.com/nextpkg/typedcfg v1.0.0 h1:b/qOtGNBofA0oDnzl5PnSZv5czLJeL7Kn4L/v9euNBA=
-github.com/nextpkg/typedcfg v1.0.0/go.mod h1:5MR+UPmE9d+eWSUgghaf+ZO9uPY7lYG08IqtdG7Y7Do=
+github.com/nextpkg/typedcfg v1.0.5 h1:9/lak53fvzpyumLbyaDqkGh5iCnBNlDhm3830aDeJ5c=
+github.com/nextpkg/typedcfg v1.0.5/go.mod h1:5MR+UPmE9d+eWSUgghaf+ZO9uPY7lYG08IqtdG7Y7Do=
 github.com/stretchr/testify v1.12.1 h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWDWE=
 github.com/stretchr/testify v1.12.1/go.mod h1:MDEgiDPPsNp5cuIrHPPCyornHKgEVbtFUmoNlxoYthg=
 go.yaml.in/yaml/v3 v3.0.6 h1:zcDfvjXEqTQmpjniUBLc91xYJMB2c4QOFxEF/LCEckM=
