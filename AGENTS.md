@@ -52,15 +52,15 @@ Keep optional integrations in their own Go modules. Use a `Source` for
 reading or decrypting bytes and a codec for decoding those bytes into the
 configuration. This lets different sources share the same format checks.
 
-Use published version tags (such as `v1.0.5` / `validator/v1.0.1`) for internal module requirements. The development
+Use published version tags (such as `v1.1.0` / `validator/v1.0.2`) for internal module requirements. The development
 workspace resolves local source; also validate affected adapters with GOWORK=off
 when changing module requirements. Keep the Go 1.27.4 minimum and core's
 standard-library-only runtime dependency boundary.
 
 ## CI
 
-`.github/workflows/test.yml` runs `make check` for the Go version matrix.
-The stable-Go entry enables lint; both entries include deadcode.
+`.github/workflows/test.yml` runs a single `test (stable)` job using `go-version: stable`
+and `make check` with `LINT=1` (including deadcode across all modules).
 
 Prefer testify require/assert for concise test assertions; keep it a test-only
 dependency. Keep changes focused and reuse existing tests. Add cases for

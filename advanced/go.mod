@@ -26,7 +26,7 @@ require (
 	github.com/knadh/koanf/providers/file v1.2.1
 	github.com/knadh/koanf/providers/rawbytes v1.0.1
 	github.com/knadh/koanf/v2 v2.4.1
-	github.com/nextpkg/typedcfg v1.0.5
+	github.com/nextpkg/typedcfg v1.1.0
 	github.com/nextpkg/typedcfg/validator v1.0.1
 	github.com/stretchr/testify v1.12.1
 )
