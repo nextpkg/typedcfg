@@ -17,7 +17,7 @@ Start with `typedcfg.go` for loader entry points and options, then follow
 `Get` shares the published snapshot. `Snapshot` uses `internal/snapshot` to
 return a mutable copy. The advanced loader uses the same copier.
 
-Use Go 1.26+ and GNU Make at the repository root. Run `make help` for targets.
+Use Go 1.27.4+ and GNU Make at the repository root. Run `make help` for targets.
 Before committing, run `make precommit`: it fixes formatting/imports, then
 runs all-module race tests, vet, lint, read-only formatting/import checks,
 core dependency validation and deadcode. Review the resulting diff.
@@ -45,7 +45,7 @@ configuration. This lets different sources share the same format checks.
 
 Use published v1.0.0 tags for internal module requirements. The development
 workspace resolves local source; also validate affected adapters with GOWORK=off
-when changing module requirements. Keep the Go 1.26 minimum and core's
+when changing module requirements. Keep the Go 1.27.4 minimum and core's
 standard-library-only runtime dependency boundary.
 
 ## CI

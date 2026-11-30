@@ -1,6 +1,6 @@
 # typedcfg
 
-Typed configuration snapshots for Go 1.26+: JSON, HTTP, defaults, custom validation,
+Typed configuration snapshots for Go 1.27.4+: JSON, HTTP, defaults, custom validation,
 atomic reads and optional polling, with no third-party runtime dependencies in
 the core package.
 

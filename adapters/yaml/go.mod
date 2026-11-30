@@ -1,6 +1,6 @@
 module github.com/nextpkg/typedcfg/adapters/yaml
 
-go 1.26.0
+go 1.27.4
 
 require (
 	github.com/nextpkg/typedcfg v1.0.0

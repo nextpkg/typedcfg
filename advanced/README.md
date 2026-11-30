@@ -1,6 +1,6 @@
 # typedcfg advanced
 
-Optional multi-source configuration module for Go 1.26.0+: load ordered sources, apply defaults, validate, and read a snapshot.
+Optional multi-source configuration module for Go 1.27.4+: load ordered sources, apply defaults, validate, and read a snapshot.
 
 ```go
 package main

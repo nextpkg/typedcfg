@@ -18,7 +18,7 @@ $(WORKSPACE_TARGETS):
 	repo="$$PWD"; \
 	scratch="$$(mktemp -d "$$repo/.module-check.XXXXXX")"; \
 	trap 'rm -rf "$$scratch"' EXIT; \
-	{ echo 'go 1.26.0'; echo 'use ('; \
+	{ echo 'go 1.27.4'; echo 'use ('; \
 	  for module in $(MODULES); do \
 	    if [[ "$$module" == . ]]; then printf '"%s"\n' "$$repo"; \
 	    else printf '"%s/%s"\n' "$$repo" "$$module"; fi; \
