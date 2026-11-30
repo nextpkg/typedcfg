@@ -4,7 +4,7 @@ go 1.27.4
 
 require (
 	github.com/go-playground/validator/v10 v10.30.6
-	github.com/nextpkg/typedcfg v1.0.5
+	github.com/nextpkg/typedcfg v1.1.0
 )
 
 require (
