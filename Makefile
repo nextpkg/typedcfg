@@ -1,12 +1,12 @@
 SHELL := /bin/bash
 .SHELLFLAGS := -eu -o pipefail -c
 .DEFAULT_GOAL := help
-GOIMPORTS := go run golang.org/x/tools/cmd/goimports@v0.52.0
+GOIMPORTS := go run golang.org/x/tools/cmd/goimports@v0.53.0
 GOLANGCI_LINT := go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
-DEADCODE := go run golang.org/x/tools/cmd/deadcode@v0.52.0
+DEADCODE := go run golang.org/x/tools/cmd/deadcode@v0.53.0
 LINT ?= 0
 
-MODULES := . advanced validator adapters/yaml adapters/filewatch
+MODULES := . advanced advanced/adapters/cliv3 validator adapters/yaml adapters/filewatch
 MODULE_PACKAGES := $(addsuffix /...,$(addprefix ./,$(MODULES)))
 
 WORKSPACE_TARGETS := imports imports-check test vet lint deadcode
@@ -18,7 +18,7 @@ $(WORKSPACE_TARGETS):
 	repo="$$PWD"; \
 	scratch="$$(mktemp -d "$$repo/.module-check.XXXXXX")"; \
 	trap 'rm -rf "$$scratch"' EXIT; \
-	{ echo 'go 1.26.0'; echo 'use ('; \
+	{ echo 'go 1.27.4'; echo 'use ('; \
 	  for module in $(MODULES); do \
 	    if [[ "$$module" == . ]]; then printf '"%s"\n' "$$repo"; \
 	    else printf '"%s/%s"\n' "$$repo" "$$module"; fi; \
@@ -68,8 +68,10 @@ ifeq ($(LINT),1)
 check: lint
 endif
 
-# Production core dependencies must remain standard-library-only.
+# Production core dependencies must remain standard-library-only,
+# and the root package must not transitively import net/http or crypto/tls.
 check-deps:
-	@modules="$$(go list -deps -f '{{if .Module}}{{.Module.Path}}{{end}}' github.com/nextpkg/typedcfg)" || exit $$?; \
+	@modules="$$(go list -deps -f '{{if .Module}}{{.Module.Path}}{{end}}' github.com/nextpkg/typedcfg github.com/nextpkg/typedcfg/httpcfg)" || exit $$?; \
 	modules="$$(printf '%s\n' "$$modules" | sort -u)" || exit $$?; \
-	test "$$modules" = github.com/nextpkg/typedcfg
+	test "$$modules" = github.com/nextpkg/typedcfg; \
+	! go list -deps github.com/nextpkg/typedcfg | grep -Eq '^(net/http|crypto/tls)$$'

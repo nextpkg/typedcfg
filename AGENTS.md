@@ -2,10 +2,19 @@
 
 ## Layout and behavior
 
-- Root module: standard-library-only production core, default JSON decoding,
-  snapshots, reloads, HTTP/file sources and defaults.
-- Optional modules: `advanced`, `validator`, `adapters/yaml`,
-  `adapters/filewatch`. Keep their dependencies out of core.
+- Root module: standard-library-only production core (`typedcfg`, excluding
+  `net/http` and `crypto/tls`), default JSON decoding, strict JSON via Go 1.27
+  `encoding/json/v2`, `${NAME}` / `${NAME:-default}` / `$${NAME}` env expansion,
+  composable `WithValidation`, `WithOnChange`, atomic snapshots (supporting
+  `time.Time` and `net/netip` value types), reloads, `LoadFS`, and defaults.
+  Bounded HTTP(S) conditional GET (`ETag` / `Last-Modified`) lives in the
+  stdlib-only `httpcfg` subpackage inside the root module.
+- Optional modules: `advanced` (`AddFile`, `AddFS`, `AddURL`, `AddEnv`,
+  `AddProvider`, `WithStrict`, `WithEnvExpansion`, `WithValidation`,
+  `WithOnChange`, `WithWatch`), `advanced/adapters/cliv3` (`urfave/cli/v3`),
+  `validator`, `adapters/yaml`, `adapters/filewatch` (supporting atomic renames
+  and K8s `..data` swaps). Keep their dependencies out of core (and keep
+  `urfave/cli/v3` out of `advanced`).
 - YAML `Option()` stays permissive. `StrictOption()` rejects unknown struct
   fields and additional documents, preserving defaults, explicit zero/false
   values and free map keys. Rejected reloads retain the last valid snapshot.
@@ -17,7 +26,7 @@ Start with `typedcfg.go` for loader entry points and options, then follow
 `Get` shares the published snapshot. `Snapshot` uses `internal/snapshot` to
 return a mutable copy. The advanced loader uses the same copier.
 
-Use Go 1.26+ and GNU Make at the repository root. Run `make help` for targets.
+Use Go 1.27.4+ and GNU Make at the repository root. Run `make help` for targets.
 Before committing, run `make precommit`: it fixes formatting/imports, then
 runs all-module race tests, vet, lint, read-only formatting/import checks,
 core dependency validation and deadcode. Review the resulting diff.
@@ -31,7 +40,7 @@ Deadcode includes tests and analyzes all modules together; reports and tool
 errors fail the target. Findings describe reachability in the current build
 configuration: inspect public API and platform usage before removing code.
 
-Makefile owns the five-module list. Public workspace targets create a private
+Makefile owns the six-module list. Public workspace targets create a private
 temporary directory, run the corresponding internal `_` target, and clean up
 on exit, including command failure. Use public targets so workspace setup is
 not bypassed. Keep build/check orchestration in Makefile; do not commit a
@@ -43,9 +52,9 @@ Keep optional integrations in their own Go modules. Use a `Source` for
 reading or decrypting bytes and a codec for decoding those bytes into the
 configuration. This lets different sources share the same format checks.
 
-Use published v1.0.0 tags for internal module requirements. The development
+Use published version tags (such as `v1.0.5` / `validator/v1.0.1`) for internal module requirements. The development
 workspace resolves local source; also validate affected adapters with GOWORK=off
-when changing module requirements. Keep the Go 1.26 minimum and core's
+when changing module requirements. Keep the Go 1.27.4 minimum and core's
 standard-library-only runtime dependency boundary.
 
 ## CI

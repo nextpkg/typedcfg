@@ -7,11 +7,8 @@ type ConfigError = typedcfg.ConfigError
 
 const (
 	ErrorTypeUnknown           = typedcfg.ErrorTypeUnknown
-	ErrorTypeFileNotFound      = typedcfg.ErrorTypeFileNotFound
 	ErrorTypeParseFailure      = typedcfg.ErrorTypeParseFailure
 	ErrorTypeValidationFailure = typedcfg.ErrorTypeValidationFailure
-	ErrorTypeWatchFailure      = typedcfg.ErrorTypeWatchFailure
-	ErrorTypeMergeFailure      = typedcfg.ErrorTypeMergeFailure
 )
 
 var NewConfigError = typedcfg.NewConfigError

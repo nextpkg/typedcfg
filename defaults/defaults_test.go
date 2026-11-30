@@ -130,3 +130,28 @@ func TestSetDefaultsNonStruct(t *testing.T) {
 		t.Errorf("Expected no error for non-struct, got %v", err)
 	}
 }
+
+type embeddedDefault struct {
+	Port int `default:"8080"`
+}
+
+func TestSetDefaultsEmbeddedUnexportedAndCycleGuard(t *testing.T) {
+	type withEmbedded struct {
+		embeddedDefault
+	}
+	var cfg withEmbedded
+	if err := SetDefaults(&cfg); err != nil {
+		t.Fatalf("SetDefaults embedded failed: %v", err)
+	}
+	if cfg.Port != 8080 {
+		t.Fatalf("expected embedded Port=8080, got %d", cfg.Port)
+	}
+
+	type cyclic struct {
+		Next *cyclic `default:""`
+	}
+	var node cyclic
+	if err := SetDefaults(&node); err == nil {
+		t.Fatal("expected cyclic default pointer error, got nil")
+	}
+}

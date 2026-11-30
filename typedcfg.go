@@ -1,5 +1,5 @@
 // Package typedcfg loads single-source configurations into atomic snapshots.
-// JSON, HTTP, polling, defaults and custom validation use only the standard library.
+// JSON, polling, defaults and custom validation use only the standard library.
 package typedcfg
 
 import (
@@ -11,12 +11,10 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"strings"
 	"time"
 
 	"github.com/nextpkg/typedcfg/defaults"
 	"github.com/nextpkg/typedcfg/internal/fileutil"
-	"github.com/nextpkg/typedcfg/internal/httpconfig"
 )
 
 // Decoder decodes into a pointer to the configuration, already populated with defaults.
@@ -29,26 +27,32 @@ type Source func(context.Context) ([]byte, error)
 // Subscribe registers change notifications and returns an idempotent cleanup function.
 // It must return promptly, clean up on registration failure and never mutate snapshots.
 type Subscribe func(notify func(error)) (stop func() error, err error)
+type changeHook struct {
+	want reflect.Type
+	fn   func(old, current any)
+}
+
 type Option func(*options)
 type options struct {
 	expandEnv     bool
+	defaultsOnly  bool
 	decode        Decoder
 	encode        Encoder
-	validate      func(any) error
+	validators    []func(any) error
+	onChange      []changeHook
 	subscribe     Subscribe
 	watch, create bool
 	interval      time.Duration
-	http          httpconfig.Options
 	err           error
 }
 
-// WithWatch enables periodic refresh (files: 1s, HTTP: 30s).
+// WithWatch enables periodic refresh (default 1s).
 // For filesystem events, use the optional filewatch adapter instead.
 func WithWatch() Option { return func(o *options) { o.watch = true } }
 func WithPollInterval(d time.Duration) Option {
 	return func(o *options) {
 		if d <= 0 {
-			o.err = errors.New("poll interval must be positive")
+			o.err = errors.Join(o.err, errors.New("poll interval must be positive"))
 		} else {
 			o.interval = d
 		}
@@ -59,7 +63,7 @@ func WithPollInterval(d time.Duration) Option {
 func WithSubscription(s Subscribe) Option {
 	return func(o *options) {
 		if s == nil {
-			o.err = errors.New("subscription is nil")
+			o.err = errors.Join(o.err, errors.New("subscription is nil"))
 		} else {
 			o.subscribe = s
 			o.watch = true
@@ -72,7 +76,7 @@ func WithSubscription(s Subscribe) Option {
 func WithCodec(decode Decoder, encode Encoder) Option {
 	return func(o *options) {
 		if decode == nil {
-			o.err = errors.New("decoder is nil")
+			o.err = errors.Join(o.err, errors.New("decoder is nil"))
 		} else {
 			o.decode = decode
 			o.encode = encode
@@ -80,23 +84,38 @@ func WithCodec(decode Decoder, encode Encoder) Option {
 	}
 }
 
-// WithValidation adds validation before the configuration's own Validate method.
+// WithValidation appends a validation function run before the configuration's
+// own Validate method. Multiple WithValidation options run in registration order.
 // Use the optional validator adapter to enable validate tags.
 func WithValidation(fn func(any) error) Option {
 	return func(o *options) {
 		if fn == nil {
-			o.err = errors.New("validator is nil")
+			o.err = errors.Join(o.err, errors.New("validator is nil"))
 		} else {
-			o.validate = fn
+			o.validators = append(o.validators, fn)
 		}
 	}
 }
+
+// WithOnChange registers a callback invoked after Reload publishes a changed
+// configuration snapshot. Callbacks run synchronously in registration order with
+// read-only previous and current snapshots. They are not called on initial load
+// or failed reloads, and must not call Reload or Close on the same manager.
+func WithOnChange[T any](fn func(old, current *T)) Option {
+	return func(o *options) {
+		if fn == nil {
+			o.err = errors.Join(o.err, errors.New("onChange callback is nil"))
+			return
+		}
+		o.onChange = append(o.onChange, changeHook{
+			want: reflect.TypeFor[T](),
+			fn: func(old, current any) {
+				fn(old.(*T), current.(*T))
+			},
+		})
+	}
+}
 func WithCreateIfMissing() Option { return func(o *options) { o.create = true } }
-
-// HTTPOptions controls bounded HTTP reads; headers and the client are copied at Load.
-type HTTPOptions = httpconfig.Options
-
-func WithHTTP(opts HTTPOptions) Option { return func(o *options) { o.http = opts } }
 
 func configure(opts []Option) (options, error) {
 	o := options{decode: json.Unmarshal, encode: json.Marshal, interval: time.Second}
@@ -109,8 +128,9 @@ func configure(opts []Option) (options, error) {
 	return o, o.err
 }
 
-// Load reads one JSON file or HTTP(S) URL. An empty path loads only defaults.
+// Load reads one JSON file. An empty path loads only defaults.
 // Use LoadContext to bind refresh to an application context and Close to stop it.
+// For HTTP(S) sources, use the github.com/nextpkg/typedcfg/httpcfg subpackage.
 func Load[T any](path string, opts ...Option) (*ConfigManager[T], error) {
 	return LoadContext[T](context.Background(), path, opts...)
 }
@@ -121,11 +141,8 @@ func MustLoad[T any](path string, opts ...Option) *ConfigManager[T] {
 	}
 	return cm
 }
+
 func LoadContext[T any](ctx context.Context, path string, opts ...Option) (*ConfigManager[T], error) {
-	remote := strings.HasPrefix(path, "http://") || strings.HasPrefix(path, "https://")
-	if remote {
-		opts = append([]Option{WithPollInterval(30 * time.Second)}, opts...)
-	}
 	o, err := configure(opts)
 	if err != nil {
 		return nil, err
@@ -140,22 +157,13 @@ func LoadContext[T any](ctx context.Context, path string, opts ...Option) (*Conf
 		return nil, errors.New("configuration type must be a struct")
 	}
 	var source Source
-	switch {
-	case remote:
-		if o.create {
-			return nil, errors.New("default-file creation requires a local file")
-		}
-		reader, err := httpconfig.New(path, o.http)
-		if err != nil {
-			return nil, err
-		}
-		source = reader.Read
-	case path == "":
+	if path == "" {
 		if o.create || o.watch {
 			return nil, errors.New("creation and watching require a source")
 		}
-		source = func(context.Context) ([]byte, error) { return []byte("{}"), nil }
-	default:
+		o.defaultsOnly = true
+		source = func(context.Context) ([]byte, error) { return nil, nil }
+	} else {
 		abs, err := filepath.Abs(path)
 		if err != nil {
 			return nil, err

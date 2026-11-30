@@ -3,9 +3,6 @@ package typedcfg
 import (
 	"context"
 	"errors"
-	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"sync/atomic"
@@ -61,52 +58,6 @@ func TestFileLifecycle(t *testing.T) {
 	require.Equal(t, 7070, cm.Get().Port)
 	require.NoError(t, cm.Close())
 	require.ErrorIs(t, cm.Reload(), ErrClosed)
-}
-func TestHTTPPollingAndCancellation(t *testing.T) {
-	var body atomic.Value
-	body.Store(`{"port":9000}`)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer test" {
-			w.WriteHeader(403)
-			return
-		}
-		_, _ = fmt.Fprint(w, body.Load().(string))
-	}))
-	defer server.Close()
-	cm, err := LoadContext[liveConfig](t.Context(), server.URL, WithHTTP(HTTPOptions{Headers: http.Header{"Authorization": []string{"Bearer test"}}}), WithWatch(), WithPollInterval(10*time.Millisecond))
-	require.NoError(t, err)
-	defer func() {
-		if err := cm.Close(); err != nil {
-			t.Error(err)
-		}
-	}()
-	body.Store(`{"port":9001}`)
-	require.Eventually(t, func() bool { return cm.Get().Port == 9001 }, time.Second, time.Millisecond)
-	body.Store(`{"port":-1}`)
-	require.Eventually(t, func() bool {
-		select {
-		case err := <-cm.Errors():
-			require.Error(t, err)
-			return true
-		default:
-			return false
-		}
-	}, time.Second, time.Millisecond)
-	require.Equal(t, 9001, cm.Get().Port)
-	ctx, cancel := context.WithCancel(t.Context())
-	ready := make(chan struct{})
-	blocked := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { close(ready); <-r.Context().Done() }))
-	defer blocked.Close()
-	done := make(chan error, 1)
-	go func() { _, err := LoadContext[liveConfig](ctx, blocked.URL); done <- err }()
-	<-ready
-	cancel()
-	select {
-	case err := <-done:
-		require.ErrorIs(t, err, context.Canceled)
-	case <-time.After(time.Second):
-		t.Fatal("HTTP did not cancel")
-	}
 }
 func TestSubscriptionOwnership(t *testing.T) {
 	var body atomic.Value

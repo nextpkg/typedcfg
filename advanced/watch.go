@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
@@ -20,8 +22,8 @@ type WatchProvider interface {
 
 func (cm *ConfigManager[T]) stopWatching() error {
 	var err error
-	for i := len(cm.stops) - 1; i >= 0; i-- {
-		err = errors.Join(err, cm.stops[i]())
+	for _, v := range slices.Backward(cm.stops) {
+		err = errors.Join(err, v())
 	}
 	if cm.watcher != nil {
 		err = errors.Join(err, cm.watcher.Close())
@@ -32,11 +34,14 @@ func (cm *ConfigManager[T]) stopWatching() error {
 func (cm *ConfigManager[T]) prepareWatch() error {
 	cm.changes = make(chan error, 1)
 	cm.files = make(map[string]struct{})
+	cm.dataLinks = make(map[string]struct{})
 	dirs := make(map[string]struct{})
 	for _, src := range cm.sources {
 		if src.path != "" {
 			cm.files[src.path] = struct{}{}
-			dirs[filepath.Dir(src.path)] = struct{}{}
+			dir := filepath.Dir(src.path)
+			dirs[dir] = struct{}{}
+			cm.dataLinks[dir] = struct{}{}
 		}
 		if src.poll {
 			cm.pollRemote = true
@@ -119,7 +124,12 @@ func (cm *ConfigManager[T]) watchSources() {
 			if !ok {
 				return
 			}
-			if _, matches := cm.files[filepath.Clean(event.Name)]; !matches {
+			cleaned := filepath.Clean(event.Name)
+			_, matchFile := cm.files[cleaned]
+			base := filepath.Base(cleaned)
+			_, watchedDir := cm.dataLinks[filepath.Dir(cleaned)]
+			matchK8s := watchedDir && len(base) > 2 && strings.HasPrefix(base, "..")
+			if !matchFile && !matchK8s {
 				continue
 			}
 			if event.Op&(fsnotify.Write|fsnotify.Create|fsnotify.Rename|fsnotify.Remove) == 0 {

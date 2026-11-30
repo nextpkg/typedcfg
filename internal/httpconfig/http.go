@@ -1,6 +1,7 @@
 package httpconfig
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -19,11 +21,16 @@ type Options struct {
 	Client   *http.Client
 }
 type Reader struct {
-	address  string
-	client   *http.Client
-	headers  http.Header
-	timeout  time.Duration
-	maxBytes int64
+	address      string
+	client       *http.Client
+	headers      http.Header
+	timeout      time.Duration
+	maxBytes     int64
+	mu           sync.Mutex
+	etag         string
+	lastModified string
+	lastBody     []byte
+	hasBody      bool
 }
 
 func New(address string, opts Options) (*Reader, error) {
@@ -69,17 +76,41 @@ func (p *Reader) Read(ctx context.Context) (data []byte, err error) {
 	if err != nil {
 		return nil, errors.New("invalid configuration request")
 	}
-	req.Header = p.headers.Clone()
+	if p.headers != nil {
+		req.Header = p.headers.Clone()
+	}
+	p.mu.Lock()
+	etag, lastModified, hasBody := p.etag, p.lastModified, p.hasBody
+	p.mu.Unlock()
+	if hasBody {
+		if etag != "" && req.Header.Get("If-None-Match") == "" {
+			req.Header.Set("If-None-Match", etag)
+		}
+		if lastModified != "" && req.Header.Get("If-Modified-Since") == "" {
+			req.Header.Set("If-Modified-Since", lastModified)
+		}
+	}
 	response, err := p.client.Do(req)
 	if err != nil {
 		// net/http wraps errors with the full URL, which may contain signed query values.
-		var requestErr *url.Error
-		if errors.As(err, &requestErr) {
+		if requestErr, ok := errors.AsType[*url.Error](err); ok {
 			err = requestErr.Err
 		}
 		return nil, fmt.Errorf("fetch configuration: %w", err)
 	}
 	defer func() { err = errors.Join(err, response.Body.Close()) }()
+	if response.StatusCode == http.StatusNotModified && hasBody {
+		p.mu.Lock()
+		if nextETag := response.Header.Get("ETag"); nextETag != "" {
+			p.etag = nextETag
+		}
+		if nextModified := response.Header.Get("Last-Modified"); nextModified != "" {
+			p.lastModified = nextModified
+		}
+		cached := bytes.Clone(p.lastBody)
+		p.mu.Unlock()
+		return cached, nil
+	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return nil, fmt.Errorf("configuration server returned HTTP %d", response.StatusCode)
 	}
@@ -90,5 +121,11 @@ func (p *Reader) Read(ctx context.Context) (data []byte, err error) {
 	if int64(len(data)) > p.maxBytes {
 		return nil, fmt.Errorf("configuration response exceeds %d bytes", p.maxBytes)
 	}
+	p.mu.Lock()
+	p.etag = response.Header.Get("ETag")
+	p.lastModified = response.Header.Get("Last-Modified")
+	p.lastBody = bytes.Clone(data)
+	p.hasBody = true
+	p.mu.Unlock()
 	return data, nil
 }

@@ -162,12 +162,15 @@ func TestURLRedirectsAndValidation(t *testing.T) {
 	require.True(t, errors.Is(err, context.Canceled))
 }
 
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
 func TestURLAutomaticReload(t *testing.T) {
 	var body atomic.Value
 	body.Store(`{"port":9000,"max_conns":25}`)
 	var calls atomic.Int64
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls.Add(1)
 		content := body.Load().(string)
 		if content == "offline" {
 			w.WriteHeader(503)
@@ -176,7 +179,16 @@ func TestURLAutomaticReload(t *testing.T) {
 		_, _ = fmt.Fprint(w, content)
 	}))
 	defer server.Close()
-	cm, err := NewBuilder[testConfig]().AddURL(server.URL + "/config.json").WithWatch().WithPollInterval(20 * time.Millisecond).Build(t.Context())
+	baseTransport := server.Client().Transport
+	client := &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			// Count client-initiated requests synchronously so an already-sent request
+			// processed asynchronously by httptest.Server after Close does not race.
+			calls.Add(1)
+			return baseTransport.RoundTrip(req)
+		}),
+	}
+	cm, err := NewBuilder[testConfig]().AddURL(server.URL+"/config.json", URLOptions{Client: client}).WithWatch().WithPollInterval(20 * time.Millisecond).Build(t.Context())
 	require.NoError(t, err)
 	defer func() { require.NoError(t, cm.Close()) }()
 	old := cm.Get()

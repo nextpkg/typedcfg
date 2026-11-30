@@ -5,39 +5,27 @@ import (
 	"strings"
 )
 
-// ErrorType categorizes a configuration failure. Loading currently wraps source
-// and decoding failures as ParseFailure and validation failures as ValidationFailure;
-// other categories are available to callers constructing their own ConfigError.
+// ErrorType categorizes a configuration failure. Loading wraps source,
+// decoding, and default-value failures as ParseFailure and validation failures
+// as ValidationFailure.
 type ErrorType int
 
 const (
-	// ErrorTypeUnknown represents an unclassified error
+	// ErrorTypeUnknown represents an unclassified error.
 	ErrorTypeUnknown ErrorType = iota
-	// ErrorTypeFileNotFound indicates a configuration file could not be found
-	ErrorTypeFileNotFound
-	// ErrorTypeParseFailure indicates failure to parse configuration data
+	// ErrorTypeParseFailure indicates failure to read, decode, or apply defaults.
 	ErrorTypeParseFailure
-	// ErrorTypeValidationFailure indicates configuration validation failed
+	// ErrorTypeValidationFailure indicates configuration validation failed.
 	ErrorTypeValidationFailure
-	// ErrorTypeWatchFailure indicates failure in file watching functionality
-	ErrorTypeWatchFailure
-	// ErrorTypeMergeFailure indicates failure to merge configuration sources
-	ErrorTypeMergeFailure
 )
 
 // String returns the category name.
 func (et ErrorType) String() string {
 	switch et {
-	case ErrorTypeFileNotFound:
-		return "FileNotFound"
 	case ErrorTypeParseFailure:
 		return "ParseFailure"
 	case ErrorTypeValidationFailure:
 		return "ValidationFailure"
-	case ErrorTypeWatchFailure:
-		return "WatchFailure"
-	case ErrorTypeMergeFailure:
-		return "MergeFailure"
 	default:
 		return "Unknown"
 	}
@@ -57,6 +45,9 @@ type ConfigError struct {
 
 // Error includes the category, source, message, and underlying cause.
 func (e *ConfigError) Error() string {
+	if e == nil {
+		return ""
+	}
 	var parts []string
 
 	if e.Type != ErrorTypeUnknown {
@@ -82,13 +73,19 @@ func (e *ConfigError) Error() string {
 
 // Unwrap returns the underlying cause.
 func (e *ConfigError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
 	return e.Cause
 }
 
 // Is matches another ConfigError by category.
 func (e *ConfigError) Is(target error) bool {
+	if e == nil {
+		return target == nil
+	}
 	if ce, ok := target.(*ConfigError); ok {
-		return e.Type == ce.Type
+		return ce != nil && e.Type == ce.Type
 	}
 	return false
 }

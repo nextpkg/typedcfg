@@ -14,11 +14,8 @@ func TestErrorType_String(t *testing.T) {
 		errorType ErrorType
 		expected  string
 	}{
-		{"FileNotFound", ErrorTypeFileNotFound, "FileNotFound"},
 		{"ParseFailure", ErrorTypeParseFailure, "ParseFailure"},
 		{"ValidationFailure", ErrorTypeValidationFailure, "ValidationFailure"},
-		{"WatchFailure", ErrorTypeWatchFailure, "WatchFailure"},
-		{"MergeFailure", ErrorTypeMergeFailure, "MergeFailure"},
 		{"Unknown", ErrorTypeUnknown, "Unknown"},
 		{"InvalidType", ErrorType(999), "Unknown"},
 	}
@@ -51,12 +48,12 @@ func TestConfigError_Error(t *testing.T) {
 		{
 			name: "error without cause",
 			err: &ConfigError{
-				Type:    ErrorTypeFileNotFound,
+				Type:    ErrorTypeParseFailure,
 				Source:  "missing.yaml",
 				Message: "file not found",
 				Cause:   nil,
 			},
-			expected: "[FileNotFound] source=missing.yaml file not found",
+			expected: "[ParseFailure] source=missing.yaml file not found",
 		},
 		{
 			name: "minimal error",
@@ -175,20 +172,14 @@ func TestNewValidationError(t *testing.T) {
 func TestErrorTypeNames(t *testing.T) {
 	types := []ErrorType{
 		ErrorTypeUnknown,
-		ErrorTypeFileNotFound,
 		ErrorTypeParseFailure,
 		ErrorTypeValidationFailure,
-		ErrorTypeWatchFailure,
-		ErrorTypeMergeFailure,
 	}
 
 	expected := []string{
 		"Unknown",
-		"FileNotFound",
 		"ParseFailure",
 		"ValidationFailure",
-		"WatchFailure",
-		"MergeFailure",
 	}
 
 	for i, errType := range types {

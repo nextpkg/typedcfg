@@ -80,7 +80,7 @@ func TestStrictJSONCustomUnmarshaler(t *testing.T) {
 	data = `{"custom":{"free":1,"\u0066ree":2}}`
 	err = cm.Reload()
 	require.ErrorIs(t, err, &ConfigError{Type: ErrorTypeParseFailure})
-	require.ErrorContains(t, err, "duplicate JSON object key ending at byte offset 31")
+	require.ErrorContains(t, err, "duplicate object member name")
 }
 
 func TestStrictJSONFileOption(t *testing.T) {

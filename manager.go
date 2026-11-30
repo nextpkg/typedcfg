@@ -1,33 +1,36 @@
 package typedcfg
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"github.com/nextpkg/typedcfg/internal/snapshot"
-
 	"github.com/nextpkg/typedcfg/internal/defaulttags"
+	"github.com/nextpkg/typedcfg/internal/snapshot"
 )
 
 var ErrClosed = errors.New("configuration manager is closed")
 
 // ConfigManager publishes validated snapshots. Get's entire object graph is read-only.
 type ConfigManager[T any] struct {
-	cfg      atomic.Pointer[T]
-	source   Source
-	opts     options
-	ctx      context.Context
-	cancel   context.CancelFunc
-	mu       sync.Mutex
-	closed   bool
-	once     sync.Once
-	wg       sync.WaitGroup
-	errors   chan error
-	closeErr error
+	cfg        atomic.Pointer[T]
+	source     Source
+	opts       options
+	ctx        context.Context
+	cancel     context.CancelFunc
+	mu         sync.Mutex
+	closed     bool
+	lastRaw    []byte
+	hasLastRaw bool
+	once       sync.Once
+	wg         sync.WaitGroup
+	errors     chan error
+	closeErr   error
 }
 
 func open[T any](ctx context.Context, source Source, o options) (*ConfigManager[T], error) {
@@ -37,8 +40,14 @@ func open[T any](ctx context.Context, source Source, o options) (*ConfigManager[
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if reflect.TypeFor[T]().Kind() != reflect.Struct {
+	targetType := reflect.TypeFor[T]()
+	if targetType.Kind() != reflect.Struct {
 		return nil, errors.New("configuration type must be a struct")
+	}
+	for _, hook := range o.onChange {
+		if hook.want != targetType {
+			return nil, fmt.Errorf("onChange callback expects *%s, got *%s", hook.want, targetType)
+		}
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	cm := &ConfigManager[T]{source: source, opts: o, ctx: ctx, cancel: cancel, errors: make(chan error, 1)}
@@ -61,7 +70,7 @@ func open[T any](ctx context.Context, source Source, o options) (*ConfigManager[
 			return nil, errors.New("subscription returned a nil stop function")
 		}
 	}
-	if err := cm.Reload(); err != nil {
+	if err := cm.reload(true); err != nil {
 		cancel()
 		if stop != nil {
 			err = errors.Join(err, stop())
@@ -69,9 +78,7 @@ func open[T any](ctx context.Context, source Source, o options) (*ConfigManager[
 		return nil, err
 	}
 	if o.watch {
-		cm.wg.Add(1)
-		go func() {
-			defer cm.wg.Done()
+		cm.wg.Go(func() {
 			defer close(cm.errors)
 			if stop != nil {
 				defer func() { cm.closeErr = stop() }()
@@ -88,11 +95,11 @@ func open[T any](ctx context.Context, source Source, o options) (*ConfigManager[
 					}
 				case <-ticker.C:
 				}
-				if err := cm.Reload(); err != nil && ctx.Err() == nil {
+				if err := cm.reload(false); err != nil && ctx.Err() == nil {
 					cm.report(err)
 				}
 			}
-		}()
+		})
 	}
 	return cm, nil
 }
@@ -121,6 +128,10 @@ func (cm *ConfigManager[T]) Snapshot() *T {
 // Reload builds a fresh object and atomically publishes only after validation.
 // Manual and automatic reloads are serialized. Errors preserve the previous version.
 func (cm *ConfigManager[T]) Reload() error {
+	return cm.reload(true)
+}
+
+func (cm *ConfigManager[T]) reload(force bool) error {
 	if cm == nil {
 		return ErrClosed
 	}
@@ -132,20 +143,35 @@ func (cm *ConfigManager[T]) Reload() error {
 	if err := cm.ctx.Err(); err != nil {
 		return err
 	}
-	data, err := cm.source(cm.ctx)
-	if err != nil {
-		return NewParseError("source", "failed to load", err)
+	var data []byte
+	var err error
+	if !cm.opts.defaultsOnly {
+		data, err = cm.source(cm.ctx)
+		if err != nil {
+			return NewParseError("source", "failed to load", err)
+		}
+		if !force && !cm.opts.expandEnv && cm.hasLastRaw && bytes.Equal(data, cm.lastRaw) {
+			return nil
+		}
 	}
 	cfg := new(T)
 	var transformDefault func(string) (string, error)
 	if cm.opts.expandEnv {
 		transformDefault = expandEnvironment
 	}
-	if err = defaulttags.Apply(cfg, transformDefault); err != nil {
+	pending, err := defaulttags.ApplyWithPending(cfg, transformDefault)
+	if err != nil {
 		return NewParseError("defaults", "invalid default", err)
 	}
-	if err = cm.opts.decode(data, cfg); err != nil {
-		return NewParseError("decode", "invalid configuration", err)
+	if !cm.opts.defaultsOnly {
+		if err = cm.opts.decode(data, cfg); err != nil {
+			return NewParseError("decode", "invalid configuration", err)
+		}
+	}
+	for _, p := range pending {
+		if p.Field.IsZero() {
+			return NewParseError("defaults", "invalid default", p.Err)
+		}
 	}
 	// The decoder may retain cfg. Expansion can give us a private copy
 	// suitable for publication until a validator receives it.
@@ -158,9 +184,9 @@ func (cm *ConfigManager[T]) Reload() error {
 		cfg = expanded
 		isolated = detached
 	}
-	if cm.opts.validate != nil {
+	for _, validate := range cm.opts.validators {
 		isolated = false
-		if err = cm.opts.validate(cfg); err != nil {
+		if err = validate(cfg); err != nil {
 			return NewValidationError("validator", "invalid configuration", err)
 		}
 	}
@@ -180,7 +206,17 @@ func (cm *ConfigManager[T]) Reload() error {
 	if err = cm.ctx.Err(); err != nil {
 		return err
 	}
+	prev := cm.cfg.Load()
 	cm.cfg.Store(cfg)
+	if !cm.opts.defaultsOnly {
+		cm.lastRaw = bytes.Clone(data)
+		cm.hasLastRaw = true
+	}
+	if prev != nil && len(cm.opts.onChange) > 0 && !reflect.DeepEqual(prev, cfg) {
+		for _, hook := range cm.opts.onChange {
+			hook.fn(prev, cfg)
+		}
+	}
 	return nil
 }
 func (cm *ConfigManager[T]) report(err error) {
@@ -193,7 +229,7 @@ func (cm *ConfigManager[T]) report(err error) {
 // Errors buffers one asynchronous error; additional errors may be dropped.
 func (cm *ConfigManager[T]) Errors() <-chan error { return cm.errors }
 
-// Close cancels in-flight HTTP reads, joins subscriptions and retains the last snapshot.
+// Close cancels in-flight source reads, joins subscriptions and retains the last snapshot.
 func (cm *ConfigManager[T]) Close() error {
 	if cm == nil {
 		return nil

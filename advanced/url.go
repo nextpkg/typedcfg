@@ -33,7 +33,7 @@ type URLOptions struct {
 func (b *Builder[T]) AddURL(address string, options ...URLOptions) *Builder[T] {
 	p, parser, err := newURLProvider(address, options)
 	if err != nil {
-		b.err = err
+		b.err = errors.Join(b.err, err)
 		return b
 	}
 	b.sources = append(b.sources, source{

@@ -1,6 +1,6 @@
 # typedcfg advanced
 
-Optional multi-source configuration module for Go 1.26.0+: load ordered sources, apply defaults, validate, and read a snapshot.
+Optional multi-source configuration module for Go 1.27.4+: load ordered sources, apply defaults, validate, and read a snapshot.
 
 ```go
 package main
@@ -26,21 +26,42 @@ func main() {
 
 For multiple sources at startup, `NewBuilder[Config]().AddFile("config.yaml").AddEnv("APP_").MustBuild().Get()` provides the same panic-on-error behavior. Keep the manager and call `Close` (or cancel its Build context) when using `WithWatch`.
 
+## Builder methods
+
+| Method | Purpose |
+| --- | --- |
+| `AddFile(path)` | Add a local `.json`, `.yaml`, or `.yml` file in source priority order. |
+| `AddFS(fsys, path)` | Add a `.json`, `.yaml`, or `.yml` file from an `fs.FS` (such as `embed.FS`). |
+| `AddURL(url, opts...)` | Add an HTTP(S) GET source with optional parser, headers, timeout, size limit, or client. |
+| `AddEnv(prefix)` | Override fields from environment variables (`__` nests, keys align with struct tags including camelCase). |
+| `AddProvider(provider, parser)` | Add a custom `koanf.Provider` and optional `koanf.Parser`. |
+| `WithTag(tag)` | Select the struct tag name for decoding and default-file creation (default `json`). |
+| `WithStrict()` | Reject unknown configuration keys that do not match any field on `T`. |
+| `WithEnvExpansion(enabled)` | Expand `${NAME}` and `${NAME:-default}` (`$${NAME}` for literal `${NAME}`) in decoded strings and scalar default tags. |
+| `WithValidation(fn)` | Append a custom `func(*T) error` validator run before `validate` tags and `Validate()`. |
+| `WithOnChange(fn)` | Run a synchronous `func(old, current *T)` callback after `Reload` publishes a changed snapshot. |
+| `WithCreateIfMissing()` | Initialize missing `AddFile` paths from default tags at `Build` time. |
+| `WithWatch()` | Watch `AddFile` sources (including K8s `..data` swaps), poll `AddURL`, and subscribe to `WatchProvider` sources. |
+| `WithPollInterval(d)` | Set the remote refresh interval used with `WithWatch` (default 30s). |
+
 ## Sources and priority
 
 ```go
 cm, err := typedcfg.NewBuilder[Config]().
+    AddFS(embedFS, "defaults.yaml").
     AddFile("base.yaml").
     AddFile("local.json").
     AddEnv("APP_").
+    WithStrict().
+    WithEnvExpansion(true).
     Build(ctx)
 ```
 
-Later sources override earlier sources. Supported files: `.json`, `.yaml`, `.yml`; other extensions return an error. TOML and other formats require an explicit external parser through `AddProvider`.
+Later sources override earlier sources. Supported files (for both `AddFile` and `AddFS`): `.json`, `.yaml`, `.yml`; other extensions return an error. TOML and other formats require an explicit external parser through `AddProvider`.
 
-Use `json` field tags for **all** source formats, including YAML. To use existing `koanf` or `yaml` tags, select one tag with `WithTag("koanf")` or `WithTag("yaml")`; tags are not guessed or combined.
+Use `json` field tags for **all** source formats, including YAML. To use existing `koanf` or `yaml` tags, select one tag with `WithTag("koanf")` or `WithTag("yaml")`; tags are not guessed or combined. Pass `WithStrict()` to reject unknown keys that do not match any field on `T`.
 
-Environment variables use `__` for nesting and retain single underscores: `APP_DATABASE__MAX_CONNS=25` maps to `database.max_conns`. Values use koanf's type conversion, including duration strings.
+Environment variables use `__` for nesting and retain single underscores: `APP_DATABASE__MAX_CONNS=25` maps to `database.max_conns`. `AddEnv` aligns lowercased environment paths with the target struct's decoding tags (including camelCase tags such as `logDir`) so environment overrides deterministically beat earlier files regardless of `WithTag` call order. Values use koanf's type conversion, including duration strings. Pass `WithEnvExpansion(true)` to expand `${NAME}` and `${NAME:-default}` (or `$${NAME}` for literal `${NAME}`) in decoded strings and scalar default tags.
 
 Custom providers explicitly declare their parser:
 
@@ -77,7 +98,7 @@ Here `json` is `github.com/knadh/koanf/parsers/json`, with `time` and `net/http`
 
 Only 2xx responses are decoded. HTTP errors, oversized responses, parsing failures, and validation failures return an error (or panic through MustBuild); a failed Reload keeps the previous snapshot. Requests are canceled when the Build context is canceled or the manager is closed. Redirects are limited to ten visited requests and must retain the original scheme and host, including port. Use headers for credentials; URL userinfo and fragments are rejected.
 
-Enable automatic HTTP updates with `AddURL(address).WithWatch().WithPollInterval(30 * time.Second)`. The interval defaults to 30 seconds and must be positive when specified. Each tick performs a full GET and reloads all sources; requests are serialized, with no overlapping polls. Failed fetches or invalid configurations preserve the last valid snapshot, report through `Errors()`, and are retried on the next tick. This is periodic polling, not server push; ETag/Last-Modified conditional requests are not used. Without `WithWatch`, URLs are fetched only at Build and explicit `Reload()`. `WithCreateIfMissing()` only creates local files; there is no disk cache or remote-file creation.
+Enable automatic HTTP updates with `AddURL(address).WithWatch().WithPollInterval(30 * time.Second)`. The interval defaults to 30 seconds and must be positive when specified. Each tick performs a GET (sending `If-None-Match` / `If-Modified-Since` when the server supplies `ETag` or `Last-Modified`, and reusing the cached body on `304 Not Modified`) and reloads all sources serially, with no overlapping polls. Failed fetches or invalid configurations preserve the last valid snapshot, report through `Errors()`, and are retried on the next tick. Without `WithWatch`, URLs are fetched only at Build and explicit `Reload()`. `WithCreateIfMissing()` only creates local files; there is no disk cache or remote-file creation.
 
 ## Create a missing configuration file
 
@@ -101,7 +122,7 @@ Normal loading and validation follow creation; if validation fails (for example,
 
 Defaults are applied before decoding, so explicit `false`, `0`, and empty strings override defaults. Missing keys retain defaults. `default` tags support primitive types, durations, string slices, and nested structs; see [defaults](../defaults/README.md) for pointer behavior.
 
-Validation uses `validate` tags from go-playground/validator. An optional `Validate() error` method on the config pointer runs after tag validation. `T` must be a struct; unsupported configuration types return an error.
+Validation runs any `WithValidation` callbacks in registration order, then `validate` tags from go-playground/validator, and finally an optional `Validate() error` method on the config pointer. `T` must be a struct; unsupported configuration types return an error. Use `WithOnChange(func(old, current *T))` to react synchronously when a reload publishes a changed snapshot (callbacks must not call `Reload` or `Close` on the same manager).
 
 ## Reload and optional watching
 
@@ -125,7 +146,7 @@ for err := range cm.Errors() {
 }
 ```
 
-`WithWatch` requires at least one `AddFile`, `AddURL`, or `WatchProvider` source. Watch setup failures are returned by `Build`. Parent directories are watched so atomic replacement of a target file works; unrelated filenames are ignored and target events are debounced for 50 ms. Missing/invalid files retain the previous snapshot and produce an error; restoring a valid file resumes updates. Watching starts after any requested default-file creation and before the initial source read, so subsequent file events and provider notifications are queued during that read.
+`WithWatch` requires at least one `AddFile`, `AddURL`, or `WatchProvider` source. Watch setup failures are returned by `Build`. Parent directories are watched so atomic replacement of a target file and Kubernetes ConfigMap `..data` symlink swaps work; unrelated filenames are ignored and target events are debounced for 50 ms. Missing/invalid files retain the previous snapshot and produce an error; restoring a valid file resumes updates. Watching starts after any requested default-file creation and before the initial source read, so subsequent file events and provider notifications are queued during that read.
 
 `Errors()` buffers one pending asynchronous error; additional errors may be dropped until consumed. Canceling the Build context stops watching and closes the channel; `Close` also stops and joins the watcher. Without watching, the channel closes on `Close`. File failures retry on the next event or explicit `Reload`; remote sources also retry on each periodic refresh.
 
@@ -140,11 +161,11 @@ local.Port = 9090         // Does not change current.Port or the manager.
 ```
 
 
-Explicit Snapshot calls allocate and cost time proportional to the configuration data. Snapshot publication also copies the decoded value to detach retained provider/validator references. Configuration is data: channels, functions, unsafe pointers, synchronization primitives, and unexported fields holding non-nil mutable references cannot be safely isolated and cause Build/Reload to fail, preserving any previous snapshot. `time.Time` is supported as a value with an immutable location. Custom providers and validators must not mutate data concurrently while loading/copying is in progress. `Close` is idempotent and safe concurrently with reads/reloads; it prevents further reloads but preserves the last snapshot. A custom provider read already in progress must finish before Close returns.
+Explicit Snapshot calls allocate and cost time proportional to the configuration data. Snapshot publication also copies the decoded value to detach retained provider/validator references. Configuration is data: channels, functions, unsafe pointers, synchronization primitives, and unexported fields holding non-nil mutable references cannot be safely isolated and cause Build/Reload to fail, preserving any previous snapshot. `time.Time` and `net/netip` value types (`Addr`, `AddrPort`, `Prefix`) are supported as immutable values. Custom providers and validators must not mutate data concurrently while loading/copying is in progress. `Close` is idempotent and safe concurrently with reads/reloads; it prevents further reloads but preserves the last snapshot. A custom provider read already in progress must finish before Close returns.
 
 ## Optional CLI adapter
 
-The optional `advanced/adapters/cliv3` package integrates urfave/cli. Inside a parsed `cli.Command.Action`, select flags explicitly:
+The optional `github.com/nextpkg/typedcfg/advanced/adapters/cliv3` Go module integrates `urfave/cli/v3` without pulling it into `advanced/go.mod`. Inside a parsed `cli.Command.Action`, select flags explicitly:
 
 ```go
 builder.AddProvider(cliv3.Provider(cmd, "server.port", "enabled"), nil)
@@ -154,7 +175,7 @@ Import `github.com/nextpkg/typedcfg/advanced/adapters/cliv3`. Selected flags ove
 
 ## Examples
 
-The [CLI example](example/cli/main.go) belongs to the advanced module.
+The [CLI example](example/cli/main.go) has its own `go.mod` demonstrating `advanced` with `advanced/adapters/cliv3`.
 The [basic](../example/basic/main.go) and
 [watching](../example/watch/main.go) examples use the core API in the root module;
 they are not advanced-module examples.
